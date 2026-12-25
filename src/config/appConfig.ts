@@ -22,7 +22,7 @@ export const AUTH_MODE: 'local-demo' | 'firebase' = 'local-demo';
  * Enthält ausschließlich öffentliche Angaben – niemals Tokens oder Passwörter.
  */
 export const GITHUB_REPO_OWNER = 'DocKinl';
-export const GITHUB_REPO_NAME = 'Meine-Rezeptwelt';
+export const GITHUB_REPO_NAME = 'Geschmacksache';
 export const GITHUB_BRANCH = 'main';
 export const GITHUB_RECIPES_PATH = 'public/data/recipes.json';
 export const GITHUB_CONFIG_STORAGE_KEY = 'geschmacksache_github_config_v1';
