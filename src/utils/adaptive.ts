@@ -1,16 +1,25 @@
 import {
   AdaptiveSelection,
   Ingredient,
+  PrepMethod,
   Recipe,
   RecipeStep,
   SchedulePresetConfig,
   SchedulePresetKey,
+  UserPreferences,
   WorkflowMode,
   YeastType,
 } from '../types/recipe';
+import {
+  DEFAULT_PREFERENCES,
+  PREP_METHOD_META,
+  getAvailablePrepMethods,
+} from './preferences';
 
 const YEAST_NAME_REGEX = /(frisch\s*hefe|trocken\s*hefe|\bhefe\b)/i;
 const YEAST_EXCLUDE_REGEX = /(hefe\s*flocken|hefe\s*extrakt)/i;
+
+const PREP_METHOD_EQUIPMENT = new Set<string>(['stand-mixer', 'hand-mixer']);
 
 export function isYeastIngredient(ing: Ingredient): boolean {
   if (!ing.name) return false;
@@ -36,16 +45,28 @@ export function hasAdaptiveSupport(_recipe: Recipe): boolean {
   return true;
 }
 
-export function getDefaultSelection(recipe: Recipe): AdaptiveSelection {
+export function getDefaultSelection(
+  recipe: Recipe,
+  preferences: UserPreferences = DEFAULT_PREFERENCES,
+): AdaptiveSelection {
   const cfg = recipe.adaptiveConfig;
   const defaultSchedule: SchedulePresetKey =
     cfg?.defaultSchedule ||
     cfg?.schedulePresets?.[0]?.key ||
     'next-day';
+  const canSwitchYeast = Boolean(
+    cfg?.supportsYeastSwitch && recipe.ingredients.some(isYeastIngredient),
+  );
+  const availableMethods = getAvailablePrepMethods(recipe, preferences);
+  const defaultMethod: PrepMethod = availableMethods.includes('by-hand')
+    ? 'by-hand'
+    : (availableMethods[0] ?? 'by-hand');
+
   return {
-    yeast: 'fresh',
+    yeast: canSwitchYeast && preferences.preferDryYeast ? 'dry' : 'fresh',
     schedule: defaultSchedule,
-    workflow: 'while-cooking',
+    workflow: preferences.defaultWorkflow ?? 'while-cooking',
+    prepMethod: defaultMethod,
   };
 }
 
@@ -62,7 +83,12 @@ export interface AdaptiveResult {
   yeastChanged: boolean;
   scheduleChanged: boolean;
   workflowChanged: boolean;
+  prepMethodChanged: boolean;
+  equipmentChanged: boolean;
   yeastAdjustedBySchedule: boolean;
+  effectivePrepMethod: PrepMethod;
+  availablePrepMethods: PrepMethod[];
+  substitutedEquipment: string[];
   activePreset?: SchedulePresetConfig;
   summaryParts: string[];
   summaryLabel: string;
@@ -70,11 +96,14 @@ export interface AdaptiveResult {
   timerChangedStepIds: number[];
 }
 
-function buildMiseEnPlaceStep(recipe: Recipe, ingredients: Ingredient[]): RecipeStep {
+function buildMiseEnPlaceStep(
+  equipment: string[] | undefined,
+  ingredients: Ingredient[],
+): RecipeStep {
   const parts: string[] = [];
 
-  if (recipe.equipment && recipe.equipment.length > 0) {
-    parts.push(`Utensilien bereitstellen: ${recipe.equipment.join(', ')}.`);
+  if (equipment && equipment.length > 0) {
+    parts.push(`Utensilien bereitstellen: ${equipment.join(', ')}.`);
   }
 
   const requiredNames = ingredients
@@ -106,68 +135,77 @@ function buildMiseEnPlaceStep(recipe: Recipe, ingredients: Ingredient[]): Recipe
 
 /**
  * Pure transformation: returns a new Recipe instance adjusted for yeast type, schedule preset,
- * and workflow preference (Mise en Place vs. Direkt loskochen).
- * Never mutates the original recipe stored in localStorage.
+ * workflow preference (Mise en Place vs. Direkt loskochen), preparation method, and the user's
+ * owned kitchen equipment. Never mutates the original recipe.
  */
 export function applyAdaptiveSelection(
   original: Recipe,
   selection: AdaptiveSelection | undefined,
+  preferences: UserPreferences = DEFAULT_PREFERENCES,
 ): AdaptiveResult {
-  const workflow: WorkflowMode = selection?.workflow ?? 'while-cooking';
-  const workflowChanged = workflow === 'mise-en-place';
   const cfg = original.adaptiveConfig;
+  const availablePrepMethods = getAvailablePrepMethods(original, preferences);
+  const defaultSel = getDefaultSelection(original, preferences);
+
+  // Enforce strict equipment filter: if user doesn't own e.g. stand-mixer, never use it
+  const requestedPrepMethod = selection?.prepMethod;
+  const effectivePrepMethod: PrepMethod =
+    requestedPrepMethod && availablePrepMethods.includes(requestedPrepMethod)
+      ? requestedPrepMethod
+      : availablePrepMethods.includes('by-hand')
+        ? 'by-hand'
+        : (availablePrepMethods[0] ?? 'by-hand');
+
+  const prepMethodChanged =
+    availablePrepMethods.length > 0 && effectivePrepMethod !== 'by-hand';
+
+  const workflow: WorkflowMode =
+    selection?.workflow ?? preferences.defaultWorkflow ?? 'while-cooking';
+  const workflowChanged = workflow === 'mise-en-place';
+
   const hasYeastOrSchedule = hasYeastOrScheduleSupport(original);
-
-  if (!selection || (!hasYeastOrSchedule && !workflowChanged)) {
-    return {
-      recipe: original,
-      isAdapted: false,
-      yeastChanged: false,
-      scheduleChanged: false,
-      workflowChanged: false,
-      yeastAdjustedBySchedule: false,
-      summaryParts: [],
-      summaryLabel: '',
-      omittedStepIds: [],
-      timerChangedStepIds: [],
-    };
-  }
-
-  const defaultSel = getDefaultSelection(original);
   const canSwitchYeast = Boolean(
     hasYeastOrSchedule && cfg?.supportsYeastSwitch && original.ingredients.some(isYeastIngredient),
   );
-  const yeast: YeastType = canSwitchYeast ? selection.yeast : 'fresh';
+  const yeast: YeastType = canSwitchYeast ? (selection?.yeast ?? defaultSel.yeast) : 'fresh';
   const preset = hasYeastOrSchedule
-    ? cfg?.schedulePresets?.find((p) => p.key === selection.schedule)
+    ? cfg?.schedulePresets?.find((p) => p.key === (selection?.schedule ?? defaultSel.schedule))
     : undefined;
-  const defaultPresetKey = defaultSel.schedule;
+  const baseScheduleKey: SchedulePresetKey =
+    cfg?.defaultSchedule || cfg?.schedulePresets?.[0]?.key || 'next-day';
 
   const yeastChanged = canSwitchYeast && yeast !== 'fresh';
-  const scheduleChanged = Boolean(preset && preset.key !== defaultPresetKey);
-  const isAdapted = yeastChanged || scheduleChanged || workflowChanged;
+  const scheduleChanged = Boolean(preset && preset.key !== baseScheduleKey);
 
-  if (!isAdapted) {
-    return {
-      recipe: original,
-      isAdapted: false,
-      yeastChanged: false,
-      scheduleChanged: false,
-      workflowChanged: false,
-      yeastAdjustedBySchedule: false,
-      activePreset: preset,
-      summaryParts: [],
-      summaryLabel: '',
-      omittedStepIds: [],
-      timerChangedStepIds: [],
-    };
+  // 1. Substitute equipment entries for appliances the user does not own
+  const substitutedEquipment: string[] = [];
+  let nextEquipment = original.equipment;
+  if (original.equipment && original.equipment.length > 0 && cfg?.equipmentSubstitutions?.length) {
+    let didSub = false;
+    const mapped = original.equipment.map((item) => {
+      const lower = item.toLowerCase();
+      for (const sub of cfg.equipmentSubstitutions ?? []) {
+        if (!preferences.equipment[sub.requires]) {
+          const target = sub.originalItem.toLowerCase();
+          if (lower === target || lower.includes(target)) {
+            didSub = true;
+            substitutedEquipment.push(sub.fallbackItem);
+            return sub.fallbackItem;
+          }
+        }
+      }
+      return item;
+    });
+    if (didSub) {
+      nextEquipment = Array.from(new Set(mapped));
+    }
   }
 
   const dryRatio = cfg?.dryYeastRatio ?? 1 / 3;
   const scheduleYeastFactor = preset?.yeastFactor ?? 1;
   const yeastAdjustedBySchedule = Math.abs(scheduleYeastFactor - 1) > 0.001;
 
-  // 1. Transform ingredients (never touch amount === 0)
+  // 2. Transform ingredients (never touch amount === 0)
   const nextIngredients: Ingredient[] =
     yeastChanged || yeastAdjustedBySchedule
       ? original.ingredients.map((ing) => {
@@ -203,64 +241,140 @@ export function applyAdaptiveSelection(
         })
       : original.ingredients;
 
-  // 2. Transform steps (apply schedule overrides, omit steps, append dry yeast hint)
+  // 3. Transform steps (schedule overrides, yeast tips, and equipment variants)
   const omittedStepIds: number[] = [];
   const timerChangedStepIds: number[] = [];
-  let nextSteps: RecipeStep[];
+  let stepEquipmentModified = false;
 
-  if (yeastChanged || scheduleChanged) {
-    const overrideMap = new Map(
-      (preset?.stepOverrides ?? []).map((ov) => [ov.stepId, ov]),
-    );
-    const tipStepIds = new Set(cfg?.yeastTipStepIds ?? []);
-    const dryTip =
-      cfg?.dryYeastTip ||
-      'Hinweis (Trockenhefe): Trockenhefe direkt unter das Mehl mischen oder kurz in etwas lauwarmem Wasser aktivieren.';
+  const overrideMap = new Map(
+    (yeastChanged || scheduleChanged ? preset?.stepOverrides ?? [] : []).map((ov) => [
+      ov.stepId,
+      ov,
+    ]),
+  );
+  const tipStepIds = new Set(yeastChanged ? cfg?.yeastTipStepIds ?? [] : []);
+  const dryTip =
+    cfg?.dryYeastTip ||
+    'Hinweis (Trockenhefe): Trockenhefe direkt unter das Mehl mischen oder kurz in etwas lauwarmem Wasser aktivieren.';
 
-    if (yeast === 'dry' && tipStepIds.size === 0) {
-      const firstYeastStep = original.steps.find((s) => /hefe/i.test(`${s.title} ${s.text}`));
-      if (firstYeastStep) tipStepIds.add(firstYeastStep.id);
-    }
-
-    nextSteps = [];
-    for (const step of original.steps) {
-      const ov = overrideMap.get(step.id);
-      if (ov?.omit) {
-        omittedStepIds.push(step.id);
-        continue;
-      }
-
-      let updated: RecipeStep = { ...step };
-
-      if (ov) {
-        if (ov.title !== undefined) updated.title = ov.title;
-        if (ov.text !== undefined) updated.text = ov.text;
-        if (ov.icon !== undefined) updated.icon = ov.icon;
-        if (ov.timerSec !== undefined) {
-          if (updated.timerSec !== ov.timerSec) {
-            timerChangedStepIds.push(step.id);
-          }
-          updated.timerSec = ov.timerSec;
-        }
-      }
-
-      if (yeast === 'dry' && tipStepIds.has(step.id)) {
-        updated.text = `${updated.text}\n\n${dryTip}`;
-      }
-
-      nextSteps.push(updated);
-    }
-  } else {
-    nextSteps = original.steps;
+  if (yeastChanged && yeast === 'dry' && tipStepIds.size === 0) {
+    const firstYeastStep = original.steps.find((s) => /hefe/i.test(`${s.title} ${s.text}`));
+    if (firstYeastStep) tipStepIds.add(firstYeastStep.id);
   }
 
-  // 3. Apply workflow mode: prepend a tailored Mise en Place step without renumbering existing IDs
+  let nextSteps: RecipeStep[] = [];
+  for (const step of original.steps) {
+    const ov = overrideMap.get(step.id);
+    if (ov?.omit) {
+      omittedStepIds.push(step.id);
+      continue;
+    }
+
+    let updated: RecipeStep = { ...step };
+
+    if (ov) {
+      if (ov.title !== undefined) updated.title = ov.title;
+      if (ov.text !== undefined) updated.text = ov.text;
+      if (ov.icon !== undefined) updated.icon = ov.icon;
+      if (ov.timerSec !== undefined) {
+        if (updated.timerSec !== ov.timerSec) {
+          timerChangedStepIds.push(step.id);
+        }
+        updated.timerSec = ov.timerSec;
+      }
+    }
+
+    // Apply withoutEquipment fallback when user lacks the required appliance
+    let appliedWithoutVariant = false;
+    if (step.withoutEquipment && step.withoutEquipment.length > 0) {
+      const missingVariant = step.withoutEquipment.find(
+        (v) => !preferences.equipment[v.requires],
+      );
+      if (missingVariant) {
+        appliedWithoutVariant = true;
+        stepEquipmentModified = true;
+        if (missingVariant.title !== undefined) updated.title = missingVariant.title;
+        updated.text = missingVariant.text;
+        if (missingVariant.icon !== undefined) updated.icon = missingVariant.icon;
+        if (missingVariant.timerSec !== undefined) {
+          if (updated.timerSec !== missingVariant.timerSec) {
+            timerChangedStepIds.push(step.id);
+          }
+          updated.timerSec = missingVariant.timerSec;
+        }
+      }
+    }
+
+    // Apply withEquipment variant when user owns the appliance (and selected that prep method for mixers)
+    if (!appliedWithoutVariant && step.withEquipment && step.withEquipment.length > 0) {
+      const ownedVariant = step.withEquipment.find((v) => {
+        if (!preferences.equipment[v.requires]) return false;
+        if (PREP_METHOD_EQUIPMENT.has(v.requires)) {
+          return effectivePrepMethod === v.requires;
+        }
+        return true;
+      });
+      if (ownedVariant) {
+        stepEquipmentModified = true;
+        if (ownedVariant.title !== undefined) updated.title = ownedVariant.title;
+        updated.text = ownedVariant.text;
+        if (ownedVariant.icon !== undefined) updated.icon = ownedVariant.icon;
+        if (ownedVariant.timerSec !== undefined) {
+          if (updated.timerSec !== ownedVariant.timerSec) {
+            timerChangedStepIds.push(step.id);
+          }
+          updated.timerSec = ownedVariant.timerSec;
+        }
+      }
+    }
+
+    if (yeastChanged && yeast === 'dry' && tipStepIds.has(step.id)) {
+      updated.text = `${updated.text}\n\n${dryTip}`;
+    }
+
+    nextSteps.push(updated);
+  }
+
+  // 4. Prepend tailored Mise en Place step (using substituted equipment!) without renumbering existing IDs
   if (workflow === 'mise-en-place') {
-    const prepStep = buildMiseEnPlaceStep(original, nextIngredients);
+    const prepStep = buildMiseEnPlaceStep(nextEquipment, nextIngredients);
     nextSteps = [prepStep, ...nextSteps];
   }
 
+  const equipmentChanged = substitutedEquipment.length > 0 || stepEquipmentModified;
+  const nextPrepMode =
+    prepMethodChanged && PREP_METHOD_META[effectivePrepMethod]
+      ? PREP_METHOD_META[effectivePrepMethod].badge
+      : original.prepMode;
+
+  const isAdapted =
+    yeastChanged || scheduleChanged || workflowChanged || prepMethodChanged || equipmentChanged;
+
+  if (!isAdapted) {
+    return {
+      recipe: original,
+      isAdapted: false,
+      yeastChanged: false,
+      scheduleChanged: false,
+      workflowChanged: false,
+      prepMethodChanged: false,
+      equipmentChanged: false,
+      yeastAdjustedBySchedule: false,
+      effectivePrepMethod,
+      availablePrepMethods,
+      substitutedEquipment: [],
+      activePreset: preset,
+      summaryParts: [],
+      summaryLabel: '',
+      omittedStepIds: [],
+      timerChangedStepIds: [],
+    };
+  }
+
   const summaryParts: string[] = [];
+  if (prepMethodChanged) {
+    summaryParts.push(PREP_METHOD_META[effectivePrepMethod].badge);
+  }
   if (canSwitchYeast && (yeastChanged || scheduleChanged)) {
     summaryParts.push(yeast === 'dry' ? 'Trockenhefe' : 'Frischhefe');
   }
@@ -270,9 +384,14 @@ export function applyAdaptiveSelection(
   if (workflow === 'mise-en-place') {
     summaryParts.push('Mise en Place');
   }
+  if (substitutedEquipment.length > 0 && summaryParts.length === 0) {
+    summaryParts.push('An Ausstattung angepasst');
+  }
 
   const nextRecipe: Recipe = {
     ...original,
+    prepMode: nextPrepMode,
+    equipment: nextEquipment,
     ingredients: nextIngredients,
     steps: nextSteps,
   };
@@ -283,10 +402,15 @@ export function applyAdaptiveSelection(
     yeastChanged,
     scheduleChanged,
     workflowChanged,
+    prepMethodChanged,
+    equipmentChanged,
     yeastAdjustedBySchedule,
+    effectivePrepMethod,
+    availablePrepMethods,
+    substitutedEquipment,
     activePreset: preset,
     summaryParts,
-    summaryLabel: summaryParts.join(' · '),
+    summaryLabel: summaryParts.join(' · ') || 'Angepasst',
     omittedStepIds,
     timerChangedStepIds,
   };

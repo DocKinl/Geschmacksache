@@ -10,6 +10,7 @@ import {
   Unlock,
   Menu,
   Heart,
+  GitBranch,
 } from 'lucide-react';
 import {
   ActiveTimer,
@@ -17,20 +18,23 @@ import {
   Recipe,
   RecipeComment,
   RecipeStats,
+  UserPreferences,
 } from './types/recipe';
 import { STARTER_RECIPES, getRecipeCoverImage } from './data/starterRecipes';
 import { useTimers, makeTimerKey } from './hooks/useTimers';
+import { useWakeLock } from './hooks/useWakeLock';
 import { StickyTimerBar } from './components/StickyTimerBar';
 import { RecipeCard } from './components/RecipeCard';
 import { RecipeDetail } from './components/RecipeDetail';
 import { CookMode } from './components/CookMode';
 import { IngredientsDrawer } from './components/IngredientsDrawer';
 import { RecipeEditorModal } from './components/RecipeEditorModal';
-import { JsonImportExportModal } from './components/JsonImportExportModal';
+import { JsonImportExportModal, type JsonModalTab } from './components/JsonImportExportModal';
 import { CreatorModeModal } from './components/CreatorModeModal';
 import { NavigationDrawer, type ListScope } from './components/NavigationDrawer';
 import { AccountModal } from './components/AccountModal';
 import { RecipeAssistantModal } from './components/RecipeAssistantModal';
+import { PreferencesModal } from './components/PreferencesModal';
 import geschmacksacheLogo from './assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
 import { CREATOR_PIN } from './config/appConfig';
 import {
@@ -38,7 +42,13 @@ import {
   getDefaultSelection,
   hasAdaptiveSupport,
 } from './utils/adaptive';
-import { slugifyTitle } from './utils/formatters';
+import {
+  EQUIPMENT_OPTIONS,
+  countEnabledEquipment,
+  loadPreferences,
+  savePreferences,
+} from './utils/preferences';
+import { parseAndValidateRecipesJson, slugifyTitle } from './utils/formatters';
 
 const RECIPES_STORAGE_KEY = 'geschmacksache_recipes_v1';
 const REPEATS_STORAGE_KEY = 'geschmacksache_repeats_v1';
@@ -47,6 +57,15 @@ const STATS_STORAGE_KEY = 'geschmacksache_stats_v1';
 const CREATOR_SESSION_KEY = 'geschmacksache_creator_session_v1';
 const ADAPTIVE_STORAGE_KEY = 'geschmacksache_adaptive_v1';
 const PERSONAL_EDITS_STORAGE_KEY = 'geschmacksache_personal_edits_v1';
+const REPO_DIRTY_STORAGE_KEY = 'geschmacksache_repo_dirty_v1';
+
+function loadRepoDirtyFlag(): boolean {
+  try {
+    return localStorage.getItem(REPO_DIRTY_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 const OLD_CIABATTA_STEP4_TEXT =
   '30–60 Min bei Raumtemperatur anspringen lassen, dann abgedeckt im Kühlschrank reifen lassen.';
@@ -83,9 +102,28 @@ function migrateStarterRecipe(recipe: Recipe, starter: Recipe): Recipe {
     updated = { ...updated, imageIsAiGenerated: starter.imageIsAiGenerated };
   }
 
-  // Backfill adaptiveConfig if missing on starter recipe
+  // Backfill adaptiveConfig (or newly added equipment fields) on starter recipe
   if (!updated.adaptiveConfig && starter.adaptiveConfig) {
     updated = { ...updated, adaptiveConfig: starter.adaptiveConfig };
+  } else if (updated.adaptiveConfig && starter.adaptiveConfig) {
+    const needsPrepMethods =
+      !updated.adaptiveConfig.supportedPrepMethods && starter.adaptiveConfig.supportedPrepMethods;
+    const needsSubs =
+      !updated.adaptiveConfig.equipmentSubstitutions && starter.adaptiveConfig.equipmentSubstitutions;
+    if (needsPrepMethods || needsSubs) {
+      updated = {
+        ...updated,
+        adaptiveConfig: {
+          ...updated.adaptiveConfig,
+          ...(needsPrepMethods
+            ? { supportedPrepMethods: starter.adaptiveConfig.supportedPrepMethods }
+            : {}),
+          ...(needsSubs
+            ? { equipmentSubstitutions: starter.adaptiveConfig.equipmentSubstitutions }
+            : {}),
+        },
+      };
+    }
   }
 
   // Migrate Ciabatta step 4 text & new parallel step order for steps 6, 7, 8
@@ -256,6 +294,7 @@ function loadPersonalEdits(): Record<string, Recipe> {
 }
 
 export default function App() {
+  useWakeLock();
   const [recipes, setRecipes] = useState<Recipe[]>(() => loadRecipes());
   const [view, setView] = useState<ViewState>({ name: 'list' });
   const [listScope, setListScope] = useState<ListScope>('all');
@@ -279,11 +318,16 @@ export default function App() {
   const [personalEditsByRecipe, setPersonalEditsByRecipe] = useState<Record<string, Recipe>>(() =>
     loadPersonalEdits(),
   );
+  const [preferences, setPreferences] = useState<UserPreferences>(() => loadPreferences());
+  const [hasUnpublishedRepoChanges, setHasUnpublishedRepoChanges] = useState<boolean>(() =>
+    loadRepoDirtyFlag(),
+  );
 
   // Creator Mode (PIN-protected, stored solely for the current browser session)
   const [isCreatorMode, setIsCreatorMode] = useState<boolean>(() => loadCreatorModeSession());
   const [creatorModalOpen, setCreatorModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMode, setAssistantMode] = useState<'configure' | 'start'>('configure');
 
@@ -292,9 +336,9 @@ export default function App() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorMode, setEditorMode] = useState<'creator' | 'personal'>('creator');
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
-  const [jsonModal, setJsonModal] = useState<{ open: boolean; tab: 'import' | 'export' }>({
+  const [jsonModal, setJsonModal] = useState<{ open: boolean; tab: JsonModalTab }>({
     open: false,
-    tab: 'import',
+    tab: 'github',
   });
 
   // Subtle toast notification
@@ -390,6 +434,55 @@ export default function App() {
     }
   }, [personalEditsByRecipe]);
 
+  useEffect(() => {
+    savePreferences(preferences);
+  }, [preferences]);
+
+  useEffect(() => {
+    try {
+      if (hasUnpublishedRepoChanges) {
+        localStorage.setItem(REPO_DIRTY_STORAGE_KEY, '1');
+      } else {
+        localStorage.removeItem(REPO_DIRTY_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [hasUnpublishedRepoChanges]);
+
+  const reloadRecipesFromRepo = useCallback(
+    async (showFeedback = false): Promise<boolean> => {
+      try {
+        const res = await fetch('./data/recipes.json', { cache: 'no-store' });
+        if (!res.ok) return false;
+        const raw = await res.text();
+        const parsed = parseAndValidateRecipesJson(raw);
+        if (!parsed.valid || !parsed.recipes || parsed.recipes.length === 0) {
+          return false;
+        }
+        setRecipes(parsed.recipes);
+        setHasUnpublishedRepoChanges(false);
+        if (showFeedback) {
+          showToast(
+            `${parsed.recipes.length} Rezept${parsed.recipes.length === 1 ? '' : 'e'} vom Repository geladen`,
+          );
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [showToast],
+  );
+
+  // Load canonical recipes from public/data/recipes.json on startup,
+  // unless the creator has local unpublished edits waiting to be pushed to GitHub.
+  useEffect(() => {
+    if (!loadRepoDirtyFlag()) {
+      void reloadRecipesFromRepo(false);
+    }
+  }, [reloadRecipesFromRepo]);
+
   const {
     timers,
     startOrResumeTimer,
@@ -407,14 +500,14 @@ export default function App() {
     [recipes, personalEditsByRecipe],
   );
 
-  // Layer 2: Dynamic assistant adaptation (yeast/schedule) on top of the base recipe
+  // Layer 2: Dynamic assistant + kitchen equipment adaptation on top of the base recipe
   const effectiveRecipes = useMemo(
     () =>
       baseWithPersonalEdits.map((r) => {
         const sel = adaptiveByRecipe[r.id];
-        return sel && hasAdaptiveSupport(r) ? applyAdaptiveSelection(r, sel).recipe : r;
+        return applyAdaptiveSelection(r, sel, preferences).recipe;
       }),
-    [baseWithPersonalEdits, adaptiveByRecipe],
+    [baseWithPersonalEdits, adaptiveByRecipe, preferences],
   );
 
   useEffect(() => {
@@ -436,13 +529,14 @@ export default function App() {
   const activeAdaptive = useMemo(() => {
     if (!activePersonalBase) return null;
     const selection =
-      adaptiveByRecipe[activePersonalBase.id] ?? getDefaultSelection(activePersonalBase);
+      adaptiveByRecipe[activePersonalBase.id] ??
+      getDefaultSelection(activePersonalBase, preferences);
     return {
       selection,
       hasAssistant: hasAdaptiveSupport(activePersonalBase),
-      ...applyAdaptiveSelection(activePersonalBase, selection),
+      ...applyAdaptiveSelection(activePersonalBase, selection, preferences),
     };
-  }, [activePersonalBase, adaptiveByRecipe]);
+  }, [activePersonalBase, adaptiveByRecipe, preferences]);
 
   const effectiveActiveRecipe = activeAdaptive?.recipe ?? activePersonalBase;
 
@@ -679,9 +773,11 @@ export default function App() {
     baseRecipe: Recipe,
     prevSelection: AdaptiveSelection | undefined,
     nextSelection: AdaptiveSelection | undefined,
+    prevPrefs: UserPreferences = preferences,
+    nextPrefs: UserPreferences = preferences,
   ): number => {
-    const prevSteps = applyAdaptiveSelection(baseRecipe, prevSelection).recipe.steps;
-    const nextSteps = applyAdaptiveSelection(baseRecipe, nextSelection).recipe.steps;
+    const prevSteps = applyAdaptiveSelection(baseRecipe, prevSelection, prevPrefs).recipe.steps;
+    const nextSteps = applyAdaptiveSelection(baseRecipe, nextSelection, nextPrefs).recipe.steps;
     const nextById = new Map(nextSteps.map((s) => [s.id, s]));
 
     let cleared = 0;
@@ -710,11 +806,25 @@ export default function App() {
     return cleared;
   };
 
+  const handleSavePreferences = (nextPrefs: UserPreferences) => {
+    let cleared = 0;
+    baseWithPersonalEdits.forEach((baseRecipe) => {
+      const sel = adaptiveByRecipe[baseRecipe.id];
+      cleared += clearStaleTimersForAdaptation(baseRecipe, sel, sel, preferences, nextPrefs);
+    });
+    setPreferences(nextPrefs);
+    showToast(
+      cleared > 0
+        ? 'Küchenausstattung gespeichert · betroffene Timer zurückgesetzt'
+        : 'Küchenausstattung gespeichert',
+    );
+  };
+
   const handleApplyAdaptive = (recipe: Recipe, nextSel: AdaptiveSelection) => {
     const prevSel = adaptiveByRecipe[recipe.id];
     const cleared = clearStaleTimersForAdaptation(recipe, prevSel, nextSel);
     setAdaptiveByRecipe((prev) => ({ ...prev, [recipe.id]: nextSel }));
-    const res = applyAdaptiveSelection(recipe, nextSel);
+    const res = applyAdaptiveSelection(recipe, nextSel, preferences);
     if (cleared > 0) {
       showToast(
         `Angepasst (${res.summaryLabel}) · ${cleared} alter Timer zurückgesetzt`,
@@ -728,7 +838,7 @@ export default function App() {
 
   const handleResetAdaptive = (recipe: Recipe) => {
     const prevSel = adaptiveByRecipe[recipe.id];
-    const defaultSel = getDefaultSelection(recipe);
+    const defaultSel = getDefaultSelection(recipe, preferences);
     const cleared = clearStaleTimersForAdaptation(recipe, prevSel, defaultSel);
     setAdaptiveByRecipe((prev) => {
       const next = { ...prev };
@@ -785,6 +895,7 @@ export default function App() {
     };
 
     setRecipes((prev) => [variant, ...prev]);
+    setHasUnpublishedRepoChanges(true);
     // Reset adaptive override on original so original stays pristine
     setAdaptiveByRecipe((prev) => {
       const next = { ...prev };
@@ -823,6 +934,7 @@ export default function App() {
       }
       return [saved, ...prev];
     });
+    setHasUnpublishedRepoChanges(true);
     setEditorOpen(false);
     setEditingRecipe(null);
     setView({ name: 'detail', recipeId: saved.id });
@@ -917,6 +1029,7 @@ export default function App() {
 
   const handleDeleteRecipe = (recipe: Recipe) => {
     setRecipes((prev) => prev.filter((r) => r.id !== recipe.id));
+    setHasUnpublishedRepoChanges(true);
     setPersonalEditsByRecipe((prev) => {
       const next = { ...prev };
       delete next[recipe.id];
@@ -932,6 +1045,7 @@ export default function App() {
   };
 
   const handleImportRecipes = (incoming: Recipe[], mode: 'merge' | 'replace') => {
+    setHasUnpublishedRepoChanges(true);
     if (mode === 'replace') {
       setRecipes(incoming);
       setPersonalEditsByRecipe({});
@@ -951,6 +1065,7 @@ export default function App() {
 
   const handleResetDefaults = () => {
     setRecipes(STARTER_RECIPES);
+    setHasUnpublishedRepoChanges(true);
     setPersonalEditsByRecipe({});
     setAdaptiveByRecipe({});
     setCompletedRepeats({});
@@ -1038,6 +1153,13 @@ export default function App() {
               </button>
               {isCreatorMode && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => setJsonModal({ open: true, tab: 'github' })}
+                    className="hover:text-[#1F1B16] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    GitHub
+                  </button>
                   <button
                     type="button"
                     onClick={() => setJsonModal({ open: true, tab: 'import' })}
@@ -1157,7 +1279,15 @@ export default function App() {
             </div>
 
             {isCreatorMode && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setJsonModal({ open: true, tab: 'github' })}
+                  className="min-h-[42px] px-3.5 rounded-xl bg-[#EBF2ED] border border-[#C6DCCD] hover:bg-[#DAE8DE] text-[#21442D] text-sm font-semibold flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <GitBranch className="w-4 h-4" />
+                  GitHub-Sync
+                </button>
                 <button
                   type="button"
                   onClick={() => setJsonModal({ open: true, tab: 'import' })}
@@ -1184,9 +1314,14 @@ export default function App() {
               {filteredRecipes.map((recipe) => {
                 const orig = recipes.find((r) => r.id === recipe.id);
                 const hasEdit = Boolean(personalEditsByRecipe[recipe.id]);
-                const hasAdapt =
-                  Boolean(adaptiveByRecipe[recipe.id]) &&
-                  Boolean(orig && applyAdaptiveSelection(personalEditsByRecipe[recipe.id] ?? orig, adaptiveByRecipe[recipe.id]).isAdapted);
+                const hasAdapt = Boolean(
+                  orig &&
+                    applyAdaptiveSelection(
+                      personalEditsByRecipe[recipe.id] ?? orig,
+                      adaptiveByRecipe[recipe.id],
+                      preferences,
+                    ).isAdapted,
+                );
                 return (
                   <RecipeCard
                     key={recipe.id}
@@ -1405,7 +1540,18 @@ export default function App() {
         selectedKeywords={selectedKeywords}
         onToggleKeyword={toggleKeyword}
         onResetFilters={resetAllFilters}
+        onOpenPreferences={() => setPreferencesOpen(true)}
+        enabledEquipmentCount={countEnabledEquipment(preferences)}
+        totalEquipmentCount={EQUIPMENT_OPTIONS.length}
         onOpenAccount={() => setAccountModalOpen(true)}
+      />
+
+      {/* Kitchen Equipment & Preferences Modal */}
+      <PreferencesModal
+        open={preferencesOpen}
+        preferences={preferences}
+        onClose={() => setPreferencesOpen(false)}
+        onSave={handleSavePreferences}
       />
 
       {/* Prepared Account / Login Modal */}
@@ -1433,6 +1579,7 @@ export default function App() {
           recipe={activePersonalBase}
           servings={getServings(activeRecipe)}
           currentSelection={activeAdaptive.selection}
+          preferences={preferences}
           onClose={() => setAssistantOpen(false)}
           onApply={(nextSel) => {
             handleApplyAdaptive(activePersonalBase, nextSel);
@@ -1442,6 +1589,7 @@ export default function App() {
             }
           }}
           onReset={() => handleResetAdaptive(activePersonalBase)}
+          onOpenPreferences={() => setPreferencesOpen(true)}
           onSaveAsVariant={(adapted, label) =>
             handleSaveAdaptiveVariant(activePersonalBase, adapted, label)
           }
@@ -1487,6 +1635,9 @@ export default function App() {
           onClose={() => setJsonModal((prev) => ({ ...prev, open: false }))}
           onImport={handleImportRecipes}
           onResetDefaults={handleResetDefaults}
+          onReloadFromRepo={() => reloadRecipesFromRepo(true)}
+          hasUnpublishedChanges={hasUnpublishedRepoChanges}
+          onCommittedToRepo={() => setHasUnpublishedRepoChanges(false)}
         />
       )}
 

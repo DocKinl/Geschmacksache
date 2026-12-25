@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
-import { X, SlidersHorizontal, RotateCcw, BookmarkPlus, Check, Play } from 'lucide-react';
+import { X, SlidersHorizontal, RotateCcw, BookmarkPlus, Check, Play, ChefHat } from 'lucide-react';
 import {
   AdaptiveSelection,
+  PrepMethod,
   Recipe,
   SchedulePresetKey,
+  UserPreferences,
   WorkflowMode,
   YeastType,
 } from '../types/recipe';
@@ -12,6 +14,7 @@ import {
   getDefaultSelection,
   isYeastIngredient,
 } from '../utils/adaptive';
+import { PREP_METHOD_META, getAvailablePrepMethods } from '../utils/preferences';
 import { formatScaledAmount, formatTotalDuration, getTotalTimerSeconds } from '../utils/formatters';
 
 interface RecipeAssistantModalProps {
@@ -19,10 +22,12 @@ interface RecipeAssistantModalProps {
   recipe: Recipe; // Always pass the base recipe (original or user's personal edit)
   servings: number;
   currentSelection: AdaptiveSelection;
+  preferences: UserPreferences;
   mode?: 'configure' | 'start';
   onClose: () => void;
   onApply: (selection: AdaptiveSelection) => void;
   onReset: () => void;
+  onOpenPreferences: () => void;
   onSaveAsVariant: (adaptedRecipe: Recipe, summaryLabel: string) => void;
 }
 
@@ -31,22 +36,36 @@ export function RecipeAssistantModal({
   recipe,
   servings,
   currentSelection,
+  preferences,
   mode = 'configure',
   onClose,
   onApply,
   onReset,
+  onOpenPreferences,
   onSaveAsVariant,
 }: RecipeAssistantModalProps) {
   const [draft, setDraft] = useState<AdaptiveSelection>(currentSelection);
 
+  const availablePrepMethods = useMemo(
+    () => getAvailablePrepMethods(recipe, preferences),
+    [recipe, preferences],
+  );
+
   useEffect(() => {
     if (open) {
+      const safePrep: PrepMethod =
+        currentSelection.prepMethod && availablePrepMethods.includes(currentSelection.prepMethod)
+          ? currentSelection.prepMethod
+          : availablePrepMethods.includes('by-hand')
+            ? 'by-hand'
+            : (availablePrepMethods[0] ?? 'by-hand');
       setDraft({
         ...currentSelection,
-        workflow: currentSelection.workflow ?? 'while-cooking',
+        workflow: currentSelection.workflow ?? preferences.defaultWorkflow ?? 'while-cooking',
+        prepMethod: safePrep,
       });
     }
-  }, [open, currentSelection]);
+  }, [open, currentSelection, availablePrepMethods, preferences.defaultWorkflow]);
 
   useEffect(() => {
     if (!open) return;
@@ -57,12 +76,19 @@ export function RecipeAssistantModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const preview = useMemo(() => applyAdaptiveSelection(recipe, draft), [recipe, draft]);
-  const defaultSel = useMemo(() => getDefaultSelection(recipe), [recipe]);
+  const preview = useMemo(
+    () => applyAdaptiveSelection(recipe, draft, preferences),
+    [recipe, draft, preferences],
+  );
+  const defaultSel = useMemo(
+    () => getDefaultSelection(recipe, preferences),
+    [recipe, preferences],
+  );
   const isDraftDefault =
     draft.yeast === defaultSel.yeast &&
     draft.schedule === defaultSel.schedule &&
-    (draft.workflow ?? 'while-cooking') === 'while-cooking';
+    (draft.workflow ?? preferences.defaultWorkflow) === defaultSel.workflow &&
+    (draft.prepMethod ?? defaultSel.prepMethod) === defaultSel.prepMethod;
 
   if (!open) return null;
 
@@ -71,17 +97,20 @@ export function RecipeAssistantModal({
     cfg?.supportsYeastSwitch && recipe.ingredients.some(isYeastIngredient),
   );
   const presets = cfg?.schedulePresets ?? [];
+  const showPrepMethodQuestion = availablePrepMethods.length > 1;
   const previewYeast = preview.recipe.ingredients.find(isYeastIngredient);
   const previewTotalSec = getTotalTimerSeconds(preview.recipe);
   const isStartMode = mode === 'start';
 
-  // Sequential question numbering regardless of which options a recipe supports
+  // Sequential question numbering regardless of which options a recipe/kitchen supports
   let questionNumber = 1;
+  const prepQuestionNo = showPrepMethodQuestion ? questionNumber++ : null;
   const yeastQuestionNo = canSwitchYeast ? questionNumber++ : null;
   const scheduleQuestionNo = presets.length > 0 ? questionNumber++ : null;
   const workflowQuestionNo = questionNumber++;
 
-  const activeWorkflow: WorkflowMode = draft.workflow ?? 'while-cooking';
+  const activeWorkflow: WorkflowMode = draft.workflow ?? preferences.defaultWorkflow ?? 'while-cooking';
+  const activePrepMethod: PrepMethod = preview.effectivePrepMethod;
 
   return (
     <div
@@ -118,6 +147,47 @@ export function RecipeAssistantModal({
 
         {/* Questions Body */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
+          {/* Frage: Zubereitungsart (nur wenn mehr als 1 Methode laut Küchenausstattung verfügbar ist!) */}
+          {showPrepMethodQuestion && prepQuestionNo !== null && (
+            <section className="space-y-3">
+              <h3 className="text-base font-semibold text-[#1F1B16]">
+                {prepQuestionNo}. Wie möchtest du den Teig zubereiten?
+              </h3>
+
+              <div
+                className={`grid grid-cols-1 gap-2.5 ${
+                  availablePrepMethods.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                }`}
+              >
+                {availablePrepMethods.map((method) => {
+                  const meta = PREP_METHOD_META[method];
+                  const active = activePrepMethod === method;
+                  return (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, prepMethod: method }))}
+                      aria-pressed={active}
+                      className={`min-h-[68px] p-4 rounded-2xl border text-left transition-colors cursor-pointer flex items-start justify-between gap-2 ${
+                        active
+                          ? 'bg-[#EBF2ED] border-[#2D5A3D] text-[#1F1B16]'
+                          : 'bg-white border-[#E2DDD3] hover:bg-[#F7F4EF] text-[#1F1B16]'
+                      }`}
+                    >
+                      <div>
+                        <span className="font-semibold text-sm block">{meta.title}</span>
+                        <span className="text-xs text-[#5C554C] block mt-0.5 leading-relaxed">
+                          {meta.subtitle}
+                        </span>
+                      </div>
+                      {active && <Check className="w-4 h-4 text-[#2D5A3D] shrink-0 mt-0.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Frage: Hefeart */}
           {canSwitchYeast && yeastQuestionNo !== null && (
             <section className="space-y-3">
@@ -265,6 +335,24 @@ export function RecipeAssistantModal({
             </div>
           </section>
 
+          {/* Compact link to customize kitchen equipment */}
+          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#F3EFE8] border border-[#E2DDD3]">
+            <span className="text-xs text-[#5C554C]">
+              Optionen richten sich nach deiner hinterlegten Küchenausstattung.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenPreferences();
+              }}
+              className="min-h-[36px] px-3 rounded-lg bg-white border border-[#D4CEC3] hover:bg-[#FAF8F5] text-xs font-semibold text-[#1F1B16] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ChefHat className="w-3.5 h-3.5 text-[#2D5A3D]" />
+              Ausstattung anpassen
+            </button>
+          </div>
+
           {/* Live Summary Preview */}
           <section className="p-4 rounded-2xl bg-white border border-[#E2DDD3] space-y-2">
             <div className="text-xs font-semibold text-[#5C554C]">
@@ -290,6 +378,12 @@ export function RecipeAssistantModal({
                 {preview.recipe.steps.length} Schritte · {formatTotalDuration(previewTotalSec)}
               </span>
             </div>
+            {preview.substitutedEquipment.length > 0 && (
+              <p className="text-xs text-[#2D5A3D]">
+                Automatisch angepasst auf deine Ausstattung:{' '}
+                <strong>{preview.substitutedEquipment.join(', ')}</strong>.
+              </p>
+            )}
             {preview.workflowChanged && (
               <p className="text-xs text-[#2D5A3D]">
                 Ein eigener Schritt <strong>„Alles vorbereiten (Mise en Place)“</strong> mit deinen

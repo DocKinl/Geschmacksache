@@ -1,4 +1,31 @@
-import { Recipe, Ingredient, RecipeStep } from '../types/recipe';
+import { Recipe, Ingredient, RecipeStep, StepEquipmentVariant, EquipmentKey } from '../types/recipe';
+import { VALID_EQUIPMENT_KEYS } from './preferences';
+
+function parseEquipmentVariants(raw: unknown): StepEquipmentVariant[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const result: StepEquipmentVariant[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.requires !== 'string' || !VALID_EQUIPMENT_KEYS.has(obj.requires as EquipmentKey)) {
+      continue;
+    }
+    if (typeof obj.text !== 'string' || !obj.text.trim()) continue;
+    const variant: StepEquipmentVariant = {
+      requires: obj.requires as EquipmentKey,
+      text: obj.text.trim(),
+    };
+    if (typeof obj.title === 'string' && obj.title.trim()) variant.title = obj.title.trim();
+    if (typeof obj.icon === 'string' && obj.icon.trim()) variant.icon = obj.icon.trim();
+    if (obj.timerSec === null) {
+      variant.timerSec = null;
+    } else if (typeof obj.timerSec === 'number' && Number.isFinite(obj.timerSec) && obj.timerSec >= 0) {
+      variant.timerSec = obj.timerSec > 0 ? Math.round(obj.timerSec) : null;
+    }
+    result.push(variant);
+  }
+  return result.length > 0 ? result : undefined;
+}
 
 export function getAverageRating(ratings: number[]): { avg: number; formatted: string; count: number } {
   if (!ratings || ratings.length === 0) {
@@ -272,6 +299,14 @@ export function parseAndValidateRecipesJson(raw: string): ValidationResult {
       }
       if (typeof st.parallelWith === 'number' && Number.isFinite(st.parallelWith)) {
         cleanStep.parallelWith = st.parallelWith;
+      }
+      const withEq = parseEquipmentVariants(st.withEquipment);
+      if (withEq) {
+        cleanStep.withEquipment = withEq;
+      }
+      const withoutEq = parseEquipmentVariants(st.withoutEquipment);
+      if (withoutEq) {
+        cleanStep.withoutEquipment = withoutEq;
       }
       steps.push(cleanStep);
     }

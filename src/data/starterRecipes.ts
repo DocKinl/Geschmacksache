@@ -58,6 +58,19 @@ export const STARTER_RECIPES: Recipe[] = [
       dryYeastTip:
         'Hinweis (Trockenhefe): Du kannst Trockenhefe direkt mit dem Mehl vermischen oder kurz in etwas lauwarmem Wasser aktivieren.',
       defaultSchedule: 'next-day',
+      supportedPrepMethods: ['by-hand', 'stand-mixer'],
+      equipmentSubstitutions: [
+        {
+          requires: 'baking-steel',
+          originalItem: 'Backstahl',
+          fallbackItem: 'Backblech (umgedreht auf mittlerer Schiene)',
+        },
+        {
+          requires: 'oven-steam',
+          originalItem: 'Untere Schale oder Sprühflasche (für Dampf)',
+          fallbackItem: 'Backpinsel & etwas Wasser (optional)',
+        },
+      ],
       schedulePresets: [
         {
           key: 'same-day',
@@ -122,6 +135,14 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Ansetzen & Autolyse',
         text: 'Wasser, Hefe (und ggf. Malz/Honig) verrühren. Mehl und Salz zugeben und grob vermischen, bis kein trockenes Mehl mehr sichtbar ist. Abgedeckt ruhen lassen.',
         timerSec: 1500,
+        withEquipment: [
+          {
+            requires: 'stand-mixer',
+            title: 'Ansetzen & Autolyse (Küchenmaschine)',
+            text: 'Wasser, Hefe (und ggf. Malz/Honig) in der Rührschüssel auflösen. Mehl und Salz zugeben und mit dem Knethaken auf niedrigster Stufe ca. 2–3 Min. mischen, bis kein trockenes Mehl mehr sichtbar ist. Abgedeckt ruhen lassen.',
+            timerSec: 1500,
+          },
+        ],
       },
       {
         id: 2,
@@ -129,6 +150,14 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Öl einarbeiten',
         text: 'Olivenöl über den Teig geben und mit nassen Händen von außen nach innen einfalten.',
         timerSec: null,
+        withEquipment: [
+          {
+            requires: 'stand-mixer',
+            title: 'Öl einarbeiten (Küchenmaschine)',
+            text: 'Olivenöl langsam bei laufendem Knethaken auf niedriger Stufe einfließen lassen und ca. 4–5 Min. geschmeidig kneten, bis sich der Teig vom Schüsselrand löst.',
+            timerSec: null,
+          },
+        ],
       },
       {
         id: 3,
@@ -160,6 +189,14 @@ export const STARTER_RECIPES: Recipe[] = [
         timerSec: 2100,
         parallelGroup: 'vorheizen-und-formen',
         parallelWith: 7,
+        withoutEquipment: [
+          {
+            requires: 'baking-steel',
+            title: 'Backblech vorheizen',
+            text: 'Ein normales Backblech umgedreht auf der mittleren Schiene bei 250 °C Ober-/Unterhitze kräftig vorheizen (ohne Backstahl). Parallel direkt mit Schritt 7 (Abstechen & Formen) und anschließend Schritt 8 (Stückgare) fortfahren.',
+            timerSec: 1800,
+          },
+        ],
       },
       {
         id: 7,
@@ -185,6 +222,14 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Einschießen & Dampf',
         text: 'Brötchen auf den Stahl ziehen, sofort 50–100 ml heißes Wasser in die untere Schale gießen (oder sprühen) und Tür schließen.',
         timerSec: 600,
+        withoutEquipment: [
+          {
+            requires: 'oven-steam',
+            title: 'Einschießen & anbacken',
+            text: 'Brötchen mit dem Backpapier auf die heiße Backfläche ziehen (optional kurz vorher hauchdünn mit Wasser bepinseln) und die Ofentür sofort schließen.',
+            timerSec: 600,
+          },
+        ],
       },
       {
         id: 10,
@@ -219,6 +264,14 @@ export const STARTER_RECIPES: Recipe[] = [
       dryYeastTip:
         'Hinweis (Trockenhefe): Du kannst Trockenhefe direkt unter das Mehl mischen oder kurz mit etwas lauwarmem Wasser anrühren.',
       defaultSchedule: 'same-day',
+      supportedPrepMethods: ['by-hand', 'stand-mixer'],
+      equipmentSubstitutions: [
+        {
+          requires: 'baking-stone',
+          originalItem: 'Backstein',
+          fallbackItem: 'Backblech (umgedreht kräftig vorgeheizt)',
+        },
+      ],
       schedulePresets: [
         {
           key: 'same-day',
@@ -282,6 +335,14 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Hefe & Salz einarbeiten',
         text: 'Hefe einrühren, nach 2 Minuten Salz und Olivenöl zugeben und geschmeidig kneten.',
         timerSec: 600,
+        withEquipment: [
+          {
+            requires: 'stand-mixer',
+            title: 'Hefe & Salz einkneten (Küchenmaschine)',
+            text: 'Hefe mit dem Knethaken auf niedriger Stufe einarbeiten, nach 2 Minuten Salz und Olivenöl zugeben und ca. 8–10 Min. geschmeidig kneten.',
+            timerSec: 600,
+          },
+        ],
       },
       {
         id: 3,
@@ -325,6 +386,14 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Tomaten zerdrücken',
         text: 'Geschälte Tomaten in eine Schüssel geben und von Hand oder mit einer Gabel grob zerdrücken (nicht schaumig pürieren, damit die Soße schön sämig bleibt).',
         timerSec: null,
+        withEquipment: [
+          {
+            requires: 'food-processor',
+            title: 'Tomaten grob zerkleinern',
+            text: 'Geschälte Tomaten mit dem Stabmixer oder Zerkleinerer nur 2–3 Sekunden ganz kurz anpulsen (nicht schaumig pürieren, damit die Soße sämig bleibt) – oder alternativ mit einer Gabel zerdrücken.',
+            timerSec: null,
+          },
+        ],
       },
       {
         id: 2,
@@ -362,6 +431,7 @@ export const STARTER_RECIPES: Recipe[] = [
     adaptiveConfig: {
       supportsYeastSwitch: false,
       schedulePresets: [],
+      supportedPrepMethods: ['by-hand', 'hand-mixer', 'stand-mixer'],
     },
     ingredients: [
       { name: 'Weizenmehl (Type 405)', amount: 250, unit: 'g' },
@@ -381,6 +451,20 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Teig rasch verkneten',
         text: 'Mehl, kalte Butterstücke, Zucker, Vanille, Ei und eine Prise Salz zügig zu einem glatten Mürbeteig verkneten (nicht zu lange kneten, sonst wird er zäh).',
         timerSec: null,
+        withEquipment: [
+          {
+            requires: 'hand-mixer',
+            title: 'Teig rasch verkneten (Handrührgerät)',
+            text: 'Mehl, kalte Butterstücke, Zucker, Vanille, Ei und Salz mit den Knethaken des Handrührgeräts kurz krümelig verkneten und zügig von Hand zu einer glatten Kugel zusammendrücken.',
+            timerSec: null,
+          },
+          {
+            requires: 'stand-mixer',
+            title: 'Teig rasch verkneten (Küchenmaschine)',
+            text: 'Alle Zutaten mit dem Flachrührer oder Knethaken auf niedriger Stufe nur so lange mischen, bis sich grobe Streusel bilden. Kurz von Hand zu einer glatten Scheibe zusammendrücken.',
+            timerSec: null,
+          },
+        ],
       },
       {
         id: 2,

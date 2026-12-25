@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X, BookOpen, Heart, SlidersHorizontal, RotateCcw, User } from 'lucide-react';
+import { X, BookOpen, Heart, SlidersHorizontal, RotateCcw, User, ChefHat } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import geschmacksacheLogo from '../assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
 
@@ -17,6 +17,9 @@ interface NavigationDrawerProps {
   selectedKeywords: string[];
   onToggleKeyword: (keyword: string) => void;
   onResetFilters: () => void;
+  onOpenPreferences: () => void;
+  enabledEquipmentCount: number;
+  totalEquipmentCount: number;
   onOpenAccount: () => void;
 }
 
@@ -32,6 +35,9 @@ export function NavigationDrawer({
   selectedKeywords,
   onToggleKeyword,
   onResetFilters,
+  onOpenPreferences,
+  enabledEquipmentCount,
+  totalEquipmentCount,
   onOpenAccount,
 }: NavigationDrawerProps) {
   const { currentUser, authEnabled } = useAuth();
@@ -191,8 +197,29 @@ export function NavigationDrawer({
             )}
           </section>
 
-          {/* Prepared User Account / Login Entry */}
-          <section className="pt-5 border-t border-[#E2DDD3]">
+          {/* Kitchen Equipment & Preferences */}
+          <section className="pt-5 border-t border-[#E2DDD3] space-y-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenPreferences();
+              }}
+              className="w-full min-h-[52px] px-4 rounded-2xl bg-white border border-[#E2DDD3] hover:bg-[#F1EDE6] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <ChefHat className="w-5 h-5 text-[#2D5A3D] shrink-0" />
+                <span className="min-w-0">
+                  <span className="text-sm font-semibold text-[#1F1B16] block truncate">
+                    Meine Küche &amp; Vorlieben
+                  </span>
+                  <span className="text-xs text-[#5C554C] block">
+                    {enabledEquipmentCount} von {totalEquipmentCount} Geräten aktiviert
+                  </span>
+                </span>
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -202,7 +229,7 @@ export function NavigationDrawer({
               className="w-full min-h-[52px] px-4 rounded-2xl bg-white border border-[#E2DDD3] hover:bg-[#F1EDE6] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-3 min-w-0">
-                <User className="w-5 h-5 text-[#2D5A3D] shrink-0" />
+                <User className="w-5 h-5 text-[#5C554C] shrink-0" />
                 <span className="min-w-0">
                   <span className="text-sm font-semibold text-[#1F1B16] block truncate">
                     {currentUser ? currentUser.displayName || currentUser.email : 'Anmelden / Konto'}

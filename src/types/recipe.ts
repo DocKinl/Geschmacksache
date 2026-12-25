@@ -6,6 +6,30 @@ export interface Ingredient {
   optional?: boolean;
 }
 
+export type EquipmentKey =
+  | 'stand-mixer'
+  | 'hand-mixer'
+  | 'baking-steel'
+  | 'baking-stone'
+  | 'food-processor'
+  | 'oven-steam';
+
+export type PrepMethod = 'by-hand' | 'stand-mixer' | 'hand-mixer';
+
+export interface StepEquipmentVariant {
+  requires: EquipmentKey;
+  title?: string;
+  text: string;
+  timerSec?: number | null;
+  icon?: string;
+}
+
+export interface EquipmentSubstitution {
+  requires: EquipmentKey;
+  originalItem: string;
+  fallbackItem: string;
+}
+
 export interface RecipeStep {
   id: number;
   icon: string;
@@ -17,6 +41,8 @@ export interface RecipeStep {
   imageIsAiGenerated?: boolean;
   parallelGroup?: string;
   parallelWith?: number;
+  withEquipment?: StepEquipmentVariant[];
+  withoutEquipment?: StepEquipmentVariant[];
 }
 
 export type YeastType = 'fresh' | 'dry';
@@ -47,14 +73,23 @@ export interface AdaptiveConfig {
   dryYeastTip?: string;
   defaultSchedule?: SchedulePresetKey;
   schedulePresets?: SchedulePresetConfig[];
+  supportedPrepMethods?: PrepMethod[];
+  equipmentSubstitutions?: EquipmentSubstitution[];
 }
 
 export type WorkflowMode = 'mise-en-place' | 'while-cooking';
+
+export interface UserPreferences {
+  equipment: Record<EquipmentKey, boolean>;
+  defaultWorkflow: WorkflowMode;
+  preferDryYeast: boolean;
+}
 
 export interface AdaptiveSelection {
   yeast: YeastType;
   schedule: SchedulePresetKey;
   workflow?: WorkflowMode;
+  prepMethod?: PrepMethod;
 }
 
 export interface Recipe {

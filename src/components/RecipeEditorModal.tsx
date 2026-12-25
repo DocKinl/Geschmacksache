@@ -9,7 +9,7 @@ import {
   ChevronUp,
   AlertCircle,
 } from 'lucide-react';
-import { Ingredient, Recipe, RecipeStep } from '../types/recipe';
+import { Ingredient, Recipe, RecipeStep, StepEquipmentVariant } from '../types/recipe';
 import { STEP_ICON_OPTIONS, getStepIcon } from '../utils/icons';
 import { slugifyTitle, splitSeconds } from '../utils/formatters';
 
@@ -32,8 +32,11 @@ interface DraftStep {
   seconds: string;
   repeat: string;
   imageUrl: string;
+  imageIsAiGenerated?: boolean;
   parallelGroup?: string;
   parallelWith?: number;
+  withEquipment?: StepEquipmentVariant[];
+  withoutEquipment?: StepEquipmentVariant[];
 }
 
 interface DraftIngredient {
@@ -56,8 +59,11 @@ function toDraftStep(step: RecipeStep): DraftStep {
     seconds: seconds > 0 ? String(seconds) : '',
     repeat: step.repeat && step.repeat > 1 ? String(step.repeat) : '',
     imageUrl: step.imageUrl || '',
+    imageIsAiGenerated: step.imageIsAiGenerated,
     parallelGroup: step.parallelGroup,
     parallelWith: step.parallelWith,
+    withEquipment: step.withEquipment,
+    withoutEquipment: step.withoutEquipment,
   };
 }
 
@@ -280,8 +286,17 @@ export function RecipeEditorModal({
       const rep = Math.round(Number(st.repeat) || 0);
       if (rep > 1) obj.repeat = rep;
       if (st.imageUrl.trim()) obj.imageUrl = st.imageUrl.trim();
+      if (typeof st.imageIsAiGenerated === 'boolean') {
+        obj.imageIsAiGenerated = st.imageIsAiGenerated;
+      }
       if (st.parallelGroup) obj.parallelGroup = st.parallelGroup;
       if (typeof st.parallelWith === 'number') obj.parallelWith = st.parallelWith;
+      if (st.withEquipment && st.withEquipment.length > 0) {
+        obj.withEquipment = st.withEquipment;
+      }
+      if (st.withoutEquipment && st.withoutEquipment.length > 0) {
+        obj.withoutEquipment = st.withoutEquipment;
+      }
       cleanSteps.push(obj);
     }
 
