@@ -1,0 +1,6 @@
+{
+  "name": "Geschmacksache",
+  "description": "Kochen ist Geschmacksache. Finde Inspiration. Passe Rezepte an. Koche auf deine Art.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
