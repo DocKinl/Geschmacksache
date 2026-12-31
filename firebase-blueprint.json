@@ -1,0 +1,313 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Öffentlich sichtbares Profil ohne E-Mail-Adresse oder Passwort. Enthält nur Referenz-ID und den gewählten Anzeigenamen (Alias, Klarname oder Anonym).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth Referenz-ID (UID)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Frei gewählter Anzeigename (Alias, Klarname oder 'Anonym')."
+        },
+        "displayMode": {
+          "type": "string",
+          "enum": ["alias", "real-name", "anonymous"],
+          "description": "Festlegung des Nutzers, wie er öffentlich erscheinen möchte."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der letzten Aktualisierung."
+        }
+      },
+      "required": ["uid", "displayName", "displayMode", "updatedAt"]
+    },
+    "UserPrivateSettings": {
+      "title": "UserPrivateSettings",
+      "description": "Streng isolierte private Nutzerdaten (nur für die eigene UID les- und schreibbar).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth Referenz-ID (UID)."
+        },
+        "equipment": {
+          "type": "object",
+          "description": "Aktivierte Küchengeräte des Nutzers (z. B. stand-mixer, hand-mixer, baking-steel, baking-stone, food-processor, oven-steam)."
+        },
+        "defaultWorkflow": {
+          "type": "string",
+          "enum": ["mise-en-place", "while-cooking"],
+          "description": "Standard-Arbeitsweise beim Start eines Rezepts."
+        },
+        "preferDryYeast": {
+          "type": "boolean",
+          "description": "Bevorzugt Trockenhefe statt Frischhefe als Standard."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der letzten Aktualisierung."
+        }
+      },
+      "required": ["uid", "equipment", "defaultWorkflow", "preferDryYeast", "updatedAt"]
+    },
+    "UserFavorite": {
+      "title": "UserFavorite",
+      "description": "Privater Favoriten-Eintrag eines Nutzers für ein Rezept.",
+      "type": "object",
+      "properties": {
+        "recipeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID des favorisierten Rezepts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel."
+        }
+      },
+      "required": ["recipeId", "createdAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Rezept in der Geschmacksache-Sammlung (privat, zur Freigabe oder öffentlich).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Eindeutige Rezept-ID (Slug)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenz-ID des Erstellers."
+        },
+        "authorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Gewählter Anzeigename (Alias, Klarname oder 'Anonym')."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Rezepttitel."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Kurze Beschreibung."
+        },
+        "baseServings": {
+          "type": "number",
+          "description": "Basis-Portionsanzahl (> 0)."
+        },
+        "servingsLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Einheit der Portionen (z. B. Stück, Portionen)."
+        },
+        "prepMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Standard-Zubereitungsart (z. B. Von Hand)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["private", "pending", "public"],
+          "description": "Sichtbarkeit des Rezepts."
+        },
+        "keywords": {
+          "type": "array",
+          "description": "Begrenzte Liste von Schlagwörtern (max. 15)."
+        },
+        "equipment": {
+          "type": "array",
+          "description": "Begrenzte Liste benötigter Utensilien (max. 30)."
+        },
+        "ingredients": {
+          "type": "array",
+          "description": "Strukturierte Zutatenliste (1 bis 60 Einträge)."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Strukturierte Zubereitungsschritte (1 bis 40 Einträge)."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optionale HTTPS-Bild-URL."
+        },
+        "imageIsAiGenerated": {
+          "type": "boolean",
+          "description": "Kennzeichnung, ob das Bild KI-generiert wurde."
+        },
+        "basedOnRecipeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optionale Referenz auf das ursprüngliche Inspirationsrezept."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der Erstellung."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der letzten Änderung."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "authorDisplayName",
+        "title",
+        "subtitle",
+        "baseServings",
+        "servingsLabel",
+        "prepMode",
+        "visibility",
+        "ingredients",
+        "steps",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecipeChange": {
+      "title": "RecipeChange",
+      "description": "Strukturierte Anpassung oder Ergänzung eines Nutzers direkt an einem Hauptrezept.",
+      "type": "object",
+      "properties": {
+        "recipeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID des zugehörigen Hauptrezepts."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenz-ID des Autors."
+        },
+        "authorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Anzeigename (Alias, Klarname oder 'Anonym')."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["ingredient", "amount", "tip", "equipment", "timing"],
+          "description": "Art der Änderung."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Kurze Beschreibung der Anpassung (z. B. 'Dinkelmehl statt Weizenmehl')."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optionale Begründung oder Erfahrungswert."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "hidden"],
+          "description": "Moderationsstatus."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der Erstellung."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der Aktualisierung."
+        }
+      },
+      "required": [
+        "recipeId",
+        "authorId",
+        "authorDisplayName",
+        "category",
+        "summary",
+        "reason",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Vom Betreiber gepflegte Administratoren-Liste (schreibgeschützt für Clients).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID des Administrators."
+        }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Öffentliche Anzeigenamen (Alias/Klarname/Anonym) getrennt von privaten Anmeldedaten."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateSettings" },
+      "description": "Private Küchenausstattung und Vorlieben (strikt owner-only)."
+    },
+    "/users/{userId}/favorites/{recipeId}": {
+      "schema": { "$ref": "#/entities/UserFavorite" },
+      "description": "Private Favoriten eines Nutzers (strikt owner-only)."
+    },
+    "/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Rezepte mit Sichtbarkeit private, pending oder public."
+    },
+    "/recipes/{recipeId}/changes/{changeId}": {
+      "schema": { "$ref": "#/entities/RecipeChange" },
+      "description": "Anpassungen und Inspirationen der Community zu einem Hauptrezept."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Schreibgeschützte Admin-Zuweisungen (Verwaltung nur in der Firebase Console)."
+    }
+  }
+}

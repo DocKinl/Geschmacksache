@@ -35,6 +35,11 @@ import { NavigationDrawer, type ListScope } from './components/NavigationDrawer'
 import { AccountModal } from './components/AccountModal';
 import { RecipeAssistantModal } from './components/RecipeAssistantModal';
 import { PreferencesModal } from './components/PreferencesModal';
+import { useAuth } from './context/AuthContext';
+import {
+  fetchUserPreferencesFromCloud,
+  saveUserPreferencesToCloud,
+} from './lib/userPreferencesCloud';
 import geschmacksacheLogo from './assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
 import { CREATOR_PIN } from './config/appConfig';
 import {
@@ -295,6 +300,7 @@ function loadPersonalEdits(): Record<string, Recipe> {
 
 export default function App() {
   useWakeLock();
+  const { authReady, currentUser } = useAuth();
   const [recipes, setRecipes] = useState<Recipe[]>(() => loadRecipes());
   const [view, setView] = useState<ViewState>({ name: 'list' });
   const [listScope, setListScope] = useState<ListScope>('all');
@@ -437,6 +443,24 @@ export default function App() {
   useEffect(() => {
     savePreferences(preferences);
   }, [preferences]);
+
+  // Load private kitchen equipment & defaults from Firestore when a verified user signs in
+  useEffect(() => {
+    if (!authReady || !currentUser?.id || !currentUser.emailVerified) return;
+    let active = true;
+    fetchUserPreferencesFromCloud(currentUser.id)
+      .then((cloudPrefs) => {
+        if (active && cloudPrefs) {
+          setPreferences(cloudPrefs);
+        }
+      })
+      .catch(() => {
+        // Error already logged by handleFirestoreError; keep local preferences active
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, currentUser?.id, currentUser?.emailVerified]);
 
   useEffect(() => {
     try {
@@ -813,6 +837,11 @@ export default function App() {
       cleared += clearStaleTimersForAdaptation(baseRecipe, sel, sel, preferences, nextPrefs);
     });
     setPreferences(nextPrefs);
+    if (currentUser?.id && currentUser.emailVerified) {
+      saveUserPreferencesToCloud(currentUser.id, nextPrefs).catch(() => {
+        // Keep local copy; cloud error is surfaced via handleFirestoreError
+      });
+    }
     showToast(
       cleared > 0
         ? 'Küchenausstattung gespeichert · betroffene Timer zurückgesetzt'

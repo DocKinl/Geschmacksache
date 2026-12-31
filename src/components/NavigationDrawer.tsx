@@ -232,14 +232,20 @@ export function NavigationDrawer({
                 <User className="w-5 h-5 text-[#5C554C] shrink-0" />
                 <span className="min-w-0">
                   <span className="text-sm font-semibold text-[#1F1B16] block truncate">
-                    {currentUser ? currentUser.displayName || currentUser.email : 'Anmelden / Konto'}
+                    {currentUser ? currentUser.publicDisplayName || 'Mein Konto' : 'Anmelden / Konto'}
                   </span>
                   <span className="text-xs text-[#5C554C] block">
                     {currentUser
-                      ? 'Angemeldet'
+                      ? `Öffentlich als: ${
+                          currentUser.displayMode === 'alias'
+                            ? 'Alias'
+                            : currentUser.displayMode === 'real-name'
+                              ? 'Klarname'
+                              : 'Anonym'
+                        }`
                       : authEnabled
-                        ? 'Synchronisieren'
-                        : 'Lokal · in Vorbereitung'}
+                        ? 'Google oder E-Mail'
+                        : 'Lokal'}
                   </span>
                 </span>
               </span>

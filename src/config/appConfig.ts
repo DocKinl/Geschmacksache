@@ -14,8 +14,8 @@ export const CREATOR_PIN = '1234';
  * Zum späteren Andocken eines echten Providers (z. B. Firebase Auth)
  * diese Werte umschalten und die Implementierung in src/context/AuthContext.tsx austauschen.
  */
-export const AUTH_ENABLED = false;
-export const AUTH_MODE: 'local-demo' | 'firebase' = 'local-demo';
+export const AUTH_ENABLED = true;
+export const AUTH_MODE: 'local-demo' | 'firebase' = 'firebase';
 
 /**
  * Standard-Einstellungen für das GitHub-Repository, in dem die Rezepte abgelegt sind.

@@ -1,0 +1,418 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------
+    // Global Safety Net (Default Deny)
+    // ---------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Reusable Hardened Helpers
+    // ---------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || (
+          'email' in request.auth.token
+          && request.auth.token.email is string
+          && request.auth.token.email.lower() == 'dominickuehnl273@gmail.com'
+        )
+      );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidOptionalStringList(data, field, maxItems) {
+      return !(field in data) || (
+        data[field] is list
+        && data[field].size() <= maxItems
+        && (data[field].size() == 0 || (data[field][0] is string && data[field][0].size() <= 120))
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'displayMode', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'displayMode', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.displayMode in ['alias', 'real-name', 'anonymous']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateSettings(data, userId) {
+      return data.keys().hasAll(['uid', 'equipment', 'defaultWorkflow', 'preferDryYeast', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'equipment', 'defaultWorkflow', 'preferDryYeast', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.equipment is map
+        && data.equipment.keys().hasOnly([
+          'stand-mixer',
+          'hand-mixer',
+          'baking-steel',
+          'baking-stone',
+          'food-processor',
+          'oven-steam'
+        ])
+        && data.defaultWorkflow in ['mise-en-place', 'while-cooking']
+        && data.preferDryYeast is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserFavorite(data, recipeId) {
+      return data.keys().hasAll(['recipeId', 'createdAt'])
+        && data.keys().hasOnly(['recipeId', 'createdAt'])
+        && isValidId(data.recipeId)
+        && data.recipeId == recipeId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRecipe(data, recipeId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'authorDisplayName',
+          'title',
+          'subtitle',
+          'baseServings',
+          'servingsLabel',
+          'prepMode',
+          'visibility',
+          'ingredients',
+          'steps',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'authorDisplayName',
+          'title',
+          'subtitle',
+          'baseServings',
+          'servingsLabel',
+          'prepMode',
+          'visibility',
+          'keywords',
+          'equipment',
+          'ingredients',
+          'steps',
+          'imageUrl',
+          'imageIsAiGenerated',
+          'basedOnRecipeId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == recipeId
+        && isValidId(data.ownerId)
+        && data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 240
+        && data.baseServings is number && data.baseServings > 0 && data.baseServings <= 1000
+        && data.servingsLabel is string && data.servingsLabel.size() >= 1 && data.servingsLabel.size() <= 40
+        && data.prepMode is string && data.prepMode.size() >= 1 && data.prepMode.size() <= 60
+        && data.visibility in ['private', 'pending', 'public']
+        && isValidOptionalStringList(data, 'keywords', 15)
+        && isValidOptionalStringList(data, 'equipment', 30)
+        && data.ingredients is list && data.ingredients.size() >= 1 && data.ingredients.size() <= 60
+        && data.ingredients[0] is map
+        && data.steps is list && data.steps.size() >= 1 && data.steps.size() <= 40
+        && data.steps[0] is map
+        && isValidOptionalString(data, 'imageUrl', 500)
+        && isValidOptionalBool(data, 'imageIsAiGenerated')
+        && (!('basedOnRecipeId' in data) || isValidId(data.basedOnRecipeId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecipeChange(data, recipeId) {
+      return data.keys().hasAll([
+          'recipeId',
+          'authorId',
+          'authorDisplayName',
+          'category',
+          'summary',
+          'reason',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recipeId',
+          'authorId',
+          'authorDisplayName',
+          'category',
+          'summary',
+          'reason',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.recipeId) && data.recipeId == recipeId
+        && isValidId(data.authorId)
+        && data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60
+        && data.category in ['ingredient', 'amount', 'tip', 'equipment', 'timing']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200
+        && data.reason is string && data.reason.size() <= 500
+        && data.status in ['active', 'hidden']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // /admins/{userId} – Managed exclusively in Firebase Console
+    // ---------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // /publicProfiles/{userId} – Zero PII (Alias / Real Name / Anonymous)
+    // ---------------------------------------------------------
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'displayMode', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // /users/{userId} – Strictly Isolated Private User Settings
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivateSettings(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivateSettings(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'equipment',
+          'defaultWorkflow',
+          'preferDryYeast',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Private Favorites Subcollection (strictly owner-only)
+      match /favorites/{recipeId} {
+        allow get: if isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidUserFavorite(incoming(), recipeId)
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // /recipes/{recipeId} – Curated & Community Recipes
+    // ---------------------------------------------------------
+    match /recipes/{recipeId} {
+      allow get: if isValidId(recipeId) && (
+        existing().visibility == 'public'
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()))
+      );
+
+      allow list: if existing().visibility == 'public'
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()));
+
+      allow create: if isVerified()
+        && isValidId(recipeId)
+        && isValidRecipe(incoming(), recipeId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(recipeId)
+        && isValidRecipe(incoming(), recipeId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner edits own recipe
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorDisplayName',
+              'title',
+              'subtitle',
+              'baseServings',
+              'servingsLabel',
+              'prepMode',
+              'visibility',
+              'keywords',
+              'equipment',
+              'ingredients',
+              'steps',
+              'imageUrl',
+              'imageIsAiGenerated',
+              'basedOnRecipeId',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Admin moderates visibility or content
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorDisplayName',
+              'title',
+              'subtitle',
+              'baseServings',
+              'servingsLabel',
+              'prepMode',
+              'visibility',
+              'keywords',
+              'equipment',
+              'ingredients',
+              'steps',
+              'imageUrl',
+              'imageIsAiGenerated',
+              'basedOnRecipeId',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(recipeId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Community Adaptations / Inspirations Subcollection (Master Gate)
+      match /changes/{changeId} {
+        allow get: if isValidId(recipeId)
+          && isValidId(changeId)
+          && (
+            existing().status == 'active'
+            || (isSignedIn() && (existing().authorId == request.auth.uid || isAdmin()))
+          );
+
+        allow list: if isValidId(recipeId)
+          && (
+            existing().status == 'active'
+            || (isSignedIn() && (existing().authorId == request.auth.uid || isAdmin()))
+          );
+
+        allow create: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(changeId)
+          && isValidRecipeChange(incoming(), recipeId)
+          && incoming().authorId == request.auth.uid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/recipes/$(recipeId))
+          && (
+            get(/databases/$(database)/documents/recipes/$(recipeId)).data.visibility == 'public'
+            || get(/databases/$(database)/documents/recipes/$(recipeId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(changeId)
+          && isValidRecipeChange(incoming(), recipeId)
+          && incoming().recipeId == existing().recipeId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Author edits own inspiration entry
+            (
+              existing().authorId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'authorDisplayName',
+                'category',
+                'summary',
+                'reason',
+                'updatedAt'
+              ])
+            )
+            // Action 2: Admin moderates status
+            || (
+              isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(changeId)
+          && (existing().authorId == request.auth.uid || isAdmin());
+      }
+    }
+  }
+}
