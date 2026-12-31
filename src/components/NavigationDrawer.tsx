@@ -40,7 +40,7 @@ export function NavigationDrawer({
   totalEquipmentCount,
   onOpenAccount,
 }: NavigationDrawerProps) {
-  const { currentUser, authEnabled } = useAuth();
+  const { currentUser } = useAuth();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -243,9 +243,7 @@ export function NavigationDrawer({
                               ? 'Klarname'
                               : 'Anonym'
                         }`
-                      : authEnabled
-                        ? 'Google oder E-Mail'
-                        : 'Lokal'}
+                      : 'Google oder E-Mail'}
                   </span>
                 </span>
               </span>

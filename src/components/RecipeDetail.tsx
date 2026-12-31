@@ -38,7 +38,7 @@ interface RecipeDetailProps {
   onBack: () => void;
   onStartCookMode: (stepIndex: number) => void;
   onStartWithQuestions?: () => void;
-  isCreatorMode: boolean;
+  canEditRecipe: boolean;
   onEdit: () => void;
   onDelete: () => void;
   comments: RecipeComment[];
@@ -69,7 +69,7 @@ export function RecipeDetail({
   onBack,
   onStartCookMode,
   onStartWithQuestions,
-  isCreatorMode,
+  canEditRecipe,
   onEdit,
   onDelete,
   comments,
@@ -133,7 +133,7 @@ export function RecipeDetail({
           Alle Rezepte
         </button>
 
-        {isCreatorMode && (
+        {canEditRecipe && (
           <div className="flex items-center gap-2">
             <button
               type="button"

@@ -6,8 +6,6 @@ import {
   Download,
   X,
   Check,
-  Lock,
-  Unlock,
   Menu,
   Heart,
   GitBranch,
@@ -30,7 +28,6 @@ import { CookMode } from './components/CookMode';
 import { IngredientsDrawer } from './components/IngredientsDrawer';
 import { RecipeEditorModal } from './components/RecipeEditorModal';
 import { JsonImportExportModal, type JsonModalTab } from './components/JsonImportExportModal';
-import { CreatorModeModal } from './components/CreatorModeModal';
 import { NavigationDrawer, type ListScope } from './components/NavigationDrawer';
 import { AccountModal } from './components/AccountModal';
 import { RecipeAssistantModal } from './components/RecipeAssistantModal';
@@ -41,7 +38,6 @@ import {
   saveUserPreferencesToCloud,
 } from './lib/userPreferencesCloud';
 import geschmacksacheLogo from './assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
-import { CREATOR_PIN } from './config/appConfig';
 import {
   applyAdaptiveSelection,
   getDefaultSelection,
@@ -59,7 +55,6 @@ const RECIPES_STORAGE_KEY = 'geschmacksache_recipes_v1';
 const REPEATS_STORAGE_KEY = 'geschmacksache_repeats_v1';
 const COMMENTS_STORAGE_KEY = 'geschmacksache_comments_v1';
 const STATS_STORAGE_KEY = 'geschmacksache_stats_v1';
-const CREATOR_SESSION_KEY = 'geschmacksache_creator_session_v1';
 const ADAPTIVE_STORAGE_KEY = 'geschmacksache_adaptive_v1';
 const PERSONAL_EDITS_STORAGE_KEY = 'geschmacksache_personal_edits_v1';
 const REPO_DIRTY_STORAGE_KEY = 'geschmacksache_repo_dirty_v1';
@@ -71,10 +66,6 @@ function loadRepoDirtyFlag(): boolean {
     return false;
   }
 }
-
-const OLD_CIABATTA_STEP4_TEXT =
-  '30–60 Min bei Raumtemperatur anspringen lassen, dann abgedeckt im Kühlschrank reifen lassen.';
-const NEW_CIABATTA_STEP4_TEXT = 'Abgedeckt im Kühlschrank reifen lassen.';
 
 const EMPTY_STATS: RecipeStats = {
   views: 0,
@@ -89,145 +80,13 @@ type ViewState =
   | { name: 'detail'; recipeId: string }
   | { name: 'cook'; recipeId: string; stepIndex: number };
 
-function migrateStarterRecipe(recipe: Recipe, starter: Recipe): Recipe {
-  let updated = recipe;
-
-  // Backfill keywords if missing on starter recipe
-  if (updated.keywords === undefined && starter.keywords) {
-    updated = { ...updated, keywords: [...starter.keywords] };
-  }
-
-  // Backfill equipment if missing on starter recipe
-  if (updated.equipment === undefined && starter.equipment) {
-    updated = { ...updated, equipment: [...starter.equipment] };
-  }
-
-  // Backfill AI image flag if missing on starter recipe
-  if (updated.imageIsAiGenerated === undefined && starter.imageIsAiGenerated !== undefined) {
-    updated = { ...updated, imageIsAiGenerated: starter.imageIsAiGenerated };
-  }
-
-  // Backfill adaptiveConfig (or newly added equipment fields) on starter recipe
-  if (!updated.adaptiveConfig && starter.adaptiveConfig) {
-    updated = { ...updated, adaptiveConfig: starter.adaptiveConfig };
-  } else if (updated.adaptiveConfig && starter.adaptiveConfig) {
-    const needsPrepMethods =
-      !updated.adaptiveConfig.supportedPrepMethods && starter.adaptiveConfig.supportedPrepMethods;
-    const needsSubs =
-      !updated.adaptiveConfig.equipmentSubstitutions && starter.adaptiveConfig.equipmentSubstitutions;
-    if (needsPrepMethods || needsSubs) {
-      updated = {
-        ...updated,
-        adaptiveConfig: {
-          ...updated.adaptiveConfig,
-          ...(needsPrepMethods
-            ? { supportedPrepMethods: starter.adaptiveConfig.supportedPrepMethods }
-            : {}),
-          ...(needsSubs
-            ? { equipmentSubstitutions: starter.adaptiveConfig.equipmentSubstitutions }
-            : {}),
-        },
-      };
-    }
-  }
-
-  // Migrate Ciabatta step 4 text & new parallel step order for steps 6, 7, 8
-  if (updated.id === 'ciabatta-broetchen-backstahl') {
-    let stepsChanged = false;
-    let nextSteps = updated.steps.map((s) => {
-      if (s.id === 4 && s.text.trim() === OLD_CIABATTA_STEP4_TEXT) {
-        stepsChanged = true;
-        return { ...s, text: NEW_CIABATTA_STEP4_TEXT };
-      }
-      return s;
-    });
-
-    const step6Idx = nextSteps.findIndex((s) => s.id === 6);
-    const step7Idx = nextSteps.findIndex((s) => s.id === 7);
-    const step8Idx = nextSteps.findIndex((s) => s.id === 8);
-
-    const hasOldOrder =
-      step6Idx >= 0 &&
-      step7Idx >= 0 &&
-      step8Idx >= 0 &&
-      nextSteps[step6Idx].title === 'Abstechen & Formen' &&
-      nextSteps[step7Idx].title === 'Stückgare' &&
-      nextSteps[step8Idx].title === 'Backstahl vorheizen';
-
-    const hasOldParallelLink = nextSteps.some(
-      (s) => s.parallelGroup === 'gare-und-vorheizen',
-    );
-
-    if (hasOldOrder || hasOldParallelLink) {
-      const starter6 = starter.steps.find((s) => s.id === 6);
-      const starter7 = starter.steps.find((s) => s.id === 7);
-      const starter8 = starter.steps.find((s) => s.id === 8);
-
-      if (starter6 && starter7 && starter8) {
-        nextSteps = nextSteps.map((s) => {
-          if (s.id === 6) return { ...starter6 };
-          if (s.id === 7) return { ...starter7 };
-          if (s.id === 8) return { ...starter8 };
-          return s;
-        });
-        stepsChanged = true;
-      }
-    }
-
-    if (stepsChanged) {
-      updated = { ...updated, steps: nextSteps };
-    }
-  }
-
-  return updated;
-}
-
-const PIZZA_SAUCE_MIGRATION_KEY = 'geschmacksache_migrated_pizzasosse_v1';
-const BUTTER_COOKIES_MIGRATION_KEY = 'geschmacksache_migrated_butterplaetzchen_v1';
-
 function loadRecipes(): Recipe[] {
   try {
     const raw = localStorage.getItem(RECIPES_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(PIZZA_SAUCE_MIGRATION_KEY, '1');
-      localStorage.setItem(BUTTER_COOKIES_MIGRATION_KEY, '1');
-      return STARTER_RECIPES;
-    }
+    if (!raw) return STARTER_RECIPES;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      const starterMap = new Map(STARTER_RECIPES.map((r) => [r.id, r]));
-      const migrated = parsed.map((r: Recipe) => {
-        const starter = starterMap.get(r.id);
-        return starter ? migrateStarterRecipe(r, starter) : r;
-      });
-
-      const alreadyMigratedSauce = localStorage.getItem(PIZZA_SAUCE_MIGRATION_KEY) === '1';
-      if (!alreadyMigratedSauce) {
-        const hasPizzaSauce = migrated.some((r) =>
-          /pizza\s*-?\s*(soß|soss|sauce)|tomaten\s*-?\s*(soß|soss|sauce)/i.test(`${r.id} ${r.title}`),
-        );
-        if (!hasPizzaSauce) {
-          const sauceStarter = starterMap.get('klassische-pizzasosse');
-          if (sauceStarter) {
-            migrated.push(sauceStarter);
-          }
-        }
-        localStorage.setItem(PIZZA_SAUCE_MIGRATION_KEY, '1');
-      }
-
-      const alreadyMigratedCookies = localStorage.getItem(BUTTER_COOKIES_MIGRATION_KEY) === '1';
-      if (!alreadyMigratedCookies) {
-        const hasCookies = migrated.some((r) => r.id === 'butterplaetzchen-verzierung');
-        if (!hasCookies) {
-          const cookieStarter = starterMap.get('butterplaetzchen-verzierung');
-          if (cookieStarter) {
-            migrated.push(cookieStarter);
-          }
-        }
-        localStorage.setItem(BUTTER_COOKIES_MIGRATION_KEY, '1');
-      }
-
-      return migrated;
+      return parsed as Recipe[];
     }
     return STARTER_RECIPES;
   } catch {
@@ -268,13 +127,6 @@ function loadStats(): Record<string, RecipeStats> {
   }
 }
 
-function loadCreatorModeSession(): boolean {
-  try {
-    return sessionStorage.getItem(CREATOR_SESSION_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function loadAdaptiveSelections(): Record<string, AdaptiveSelection> {
   try {
@@ -329,9 +181,8 @@ export default function App() {
     loadRepoDirtyFlag(),
   );
 
-  // Creator Mode (PIN-protected, stored solely for the current browser session)
-  const [isCreatorMode, setIsCreatorMode] = useState<boolean>(() => loadCreatorModeSession());
-  const [creatorModalOpen, setCreatorModalOpen] = useState(false);
+  // Global recipe management is unlocked by a verified admin Firebase account (no PIN needed)
+  const canManageRecipes = Boolean(currentUser?.emailVerified && currentUser.isAdmin);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -360,24 +211,6 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // Support URL parameter ?admin=1 to open Creator Mode prompt
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('admin') === '1') {
-        if (!isCreatorMode) {
-          setCreatorModalOpen(true);
-        }
-        params.delete('admin');
-        const nextSearch = params.toString();
-        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-        window.history.replaceState({}, '', nextUrl);
-      }
-    } catch {
-      // Ignore URL parsing errors
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // Persist app data
   useEffect(() => {
@@ -412,17 +245,6 @@ export default function App() {
     }
   }, [statsByRecipe]);
 
-  useEffect(() => {
-    try {
-      if (isCreatorMode) {
-        sessionStorage.setItem(CREATOR_SESSION_KEY, '1');
-      } else {
-        sessionStorage.removeItem(CREATOR_SESSION_KEY);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }, [isCreatorMode]);
 
   useEffect(() => {
     try {
@@ -773,25 +595,15 @@ export default function App() {
     showToast('Notiz gelöscht');
   };
 
-  // Creator Mode handlers (uses centralized CREATOR_PIN)
-  const handleUnlockCreatorMode = (pinInput: string): string | null => {
-    if (pinInput !== CREATOR_PIN) {
-      return 'Falsche PIN. Bitte versuche es erneut.';
-    }
-    setIsCreatorMode(true);
-    showToast('Ersteller-Modus entsperrt');
-    return null;
-  };
-
-  const handleLockCreatorMode = () => {
-    setIsCreatorMode(false);
+  // Close admin-only modals if the user signs out of the admin account
+  useEffect(() => {
+    if (canManageRecipes) return;
     if (editorMode === 'creator') {
       setEditorOpen(false);
       setEditingRecipe(null);
     }
     setJsonModal((prev) => ({ ...prev, open: false }));
-    showToast('Ersteller-Modus gesperrt');
-  };
+  }, [canManageRecipes, editorMode]);
 
   const clearStaleTimersForAdaptation = (
     baseRecipe: Recipe,
@@ -1180,7 +992,7 @@ export default function App() {
               >
                 Favoriten
               </button>
-              {isCreatorMode && (
+              {canManageRecipes && (
                 <>
                   <button
                     type="button"
@@ -1207,7 +1019,7 @@ export default function App() {
               )}
             </nav>
 
-            {isCreatorMode ? (
+            {canManageRecipes ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1273,7 +1085,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Count + Discreet Active Filter Chip + Creator-only JSON Buttons */}
+          {/* Count + Discreet Active Filter Chip + Admin JSON Buttons */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-[#E2DDD3]">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-sm font-medium text-[#5C554C] tabular-nums">
@@ -1307,7 +1119,7 @@ export default function App() {
               ))}
             </div>
 
-            {isCreatorMode && (
+            {canManageRecipes && (
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1430,7 +1242,7 @@ export default function App() {
                 setAssistantMode('start');
                 setAssistantOpen(true);
               }}
-              isCreatorMode={isCreatorMode}
+              canEditRecipe={canManageRecipes}
               onEdit={() => {
                 setEditorMode('creator');
                 setEditingRecipe(activeRecipe);
@@ -1502,7 +1314,7 @@ export default function App() {
         />
       )}
 
-      {/* Quiet Footer with discreet Creator Mode lock toggle */}
+      {/* Quiet Footer */}
       {view.name !== 'cook' && (
         <footer className="mt-auto border-t border-[#E2DDD3] bg-[#FAF8F5]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex items-center justify-between gap-4 text-xs text-[#6B6257]">
@@ -1523,32 +1335,9 @@ export default function App() {
               </div>
             </div>
 
-            {isCreatorMode ? (
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[#2D5A3D] font-medium">
-                  <Unlock className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Ersteller-Modus aktiv</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleLockCreatorMode}
-                  className="min-h-[34px] px-3 rounded-lg bg-[#F1EDE6] hover:bg-[#E2DDD3] text-[#1F1B16] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  Ersteller-Modus sperren
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setCreatorModalOpen(true)}
-                className="min-h-[36px] px-2.5 rounded-lg hover:bg-[#F1EDE6] hover:text-[#1F1B16] flex items-center gap-1.5 transition-colors cursor-pointer"
-                aria-label="Ersteller-Modus öffnen"
-                title="Ersteller-Modus"
-              >
-                <Lock className="w-3.5 h-3.5 opacity-60" />
-              </button>
-            )}
+            <span className="text-xs text-[#6B6257] hidden sm:inline">
+              {canManageRecipes ? 'Admin-Konto aktiv' : ''}
+            </span>
           </div>
         </footer>
       )}
@@ -1625,17 +1414,8 @@ export default function App() {
         />
       )}
 
-      {/* Creator Mode PIN Modal */}
-      <CreatorModeModal
-        open={creatorModalOpen}
-        isCreatorMode={isCreatorMode}
-        onClose={() => setCreatorModalOpen(false)}
-        onUnlock={handleUnlockCreatorMode}
-        onLock={handleLockCreatorMode}
-      />
-
-      {/* Recipe Editor Modal (creator mode for base/new recipes, personal mode for local overrides) */}
-      {(editorMode === 'personal' || isCreatorMode) && (
+      {/* Recipe Editor Modal (admin mode for base/new recipes, personal mode for local overrides) */}
+      {(editorMode === 'personal' || canManageRecipes) && (
         <RecipeEditorModal
           open={editorOpen}
           mode={editorMode}
@@ -1655,8 +1435,8 @@ export default function App() {
         />
       )}
 
-      {/* JSON Import / Export Modal (only reachable in Creator Mode) */}
-      {isCreatorMode && (
+      {/* JSON Import / Export Modal (only reachable for verified admin accounts) */}
+      {canManageRecipes && (
         <JsonImportExportModal
           open={jsonModal.open}
           initialTab={jsonModal.tab}

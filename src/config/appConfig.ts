@@ -4,18 +4,16 @@
  */
 
 /**
- * Konfigurierbare PIN für den Ersteller-Modus (leicht hier austauschbar).
- * Hinweis: Rein clientseitiger Schutz gegen versehentliches Ändern durch Besucher.
+ * Admin-Konten für globale Rezeptverwaltung (Rezepte anlegen/bearbeiten/löschen,
+ * GitHub-Sync und JSON-Import/-Export). Die eigentliche Berechtigungsprüfung
+ * erfolgt zusätzlich serverseitig über die Firestore Security Rules.
  */
-export const CREATOR_PIN = '1234';
+export const ADMIN_EMAILS = ['dominickuehnl273@gmail.com'] as const;
 
-/**
- * Feature-Flags für die vorbereitete Benutzeranmeldung.
- * Zum späteren Andocken eines echten Providers (z. B. Firebase Auth)
- * diese Werte umschalten und die Implementierung in src/context/AuthContext.tsx austauschen.
- */
-export const AUTH_ENABLED = true;
-export const AUTH_MODE: 'local-demo' | 'firebase' = 'firebase';
+export function isAdminEmail(email: string | null | undefined, emailVerified: boolean): boolean {
+  if (!emailVerified || !email) return false;
+  return (ADMIN_EMAILS as readonly string[]).includes(email.trim().toLowerCase());
+}
 
 /**
  * Standard-Einstellungen für das GitHub-Repository, in dem die Rezepte abgelegt sind.

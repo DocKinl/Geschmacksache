@@ -26,7 +26,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { AUTH_ENABLED, AUTH_MODE } from '../config/appConfig';
+import { isAdminEmail } from '../config/appConfig';
 import { auth, db, OperationType, handleFirestoreError } from '../lib/firebase';
 
 export type PublicDisplayMode = 'alias' | 'real-name' | 'anonymous';
@@ -35,10 +35,11 @@ export interface AuthUser {
   id: string;
   email: string;
   emailVerified: boolean;
+  isAdmin: boolean;
   displayName?: string;
   publicDisplayName: string;
   displayMode: PublicDisplayMode;
-  provider: 'local-demo' | 'email' | 'google';
+  provider: 'email' | 'google';
 }
 
 export interface AuthResult {
@@ -48,8 +49,6 @@ export interface AuthResult {
 }
 
 export interface AuthContextValue {
-  authEnabled: boolean;
-  authMode: 'local-demo' | 'firebase';
   authReady: boolean;
   currentUser: AuthUser | null;
   isLoading: boolean;
@@ -180,10 +179,12 @@ function buildAuthUser(
   fbUser: FirebaseUser,
   profile: { publicDisplayName: string; displayMode: PublicDisplayMode },
 ): AuthUser {
+  const email = fbUser.email ?? '';
   return {
     id: fbUser.uid,
-    email: fbUser.email ?? '',
+    email,
     emailVerified: fbUser.emailVerified,
+    isAdmin: isAdminEmail(email, fbUser.emailVerified),
     displayName: profile.publicDisplayName,
     publicDisplayName: profile.publicDisplayName,
     displayMode: profile.displayMode,
@@ -433,8 +434,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider
       value={{
-        authEnabled: AUTH_ENABLED,
-        authMode: AUTH_MODE,
         authReady,
         currentUser,
         isLoading,
