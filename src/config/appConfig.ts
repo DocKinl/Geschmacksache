@@ -1,5 +1,5 @@
 /**
- * Zentrale Konfiguration für Geschmacksache.
+ * Zentrale Konfiguration für Geschmackssache.
  * Alle wichtigen Flags und Konstanten befinden sich gebündelt an dieser Stelle.
  */
 
@@ -20,7 +20,7 @@ export function isAdminEmail(email: string | null | undefined, emailVerified: bo
  * Enthält ausschließlich öffentliche Angaben – niemals Tokens oder Passwörter.
  */
 export const GITHUB_REPO_OWNER = 'DocKinl';
-export const GITHUB_REPO_NAME = 'Geschmacksache';
+export const GITHUB_REPO_NAME = 'Geschmackssache';
 export const GITHUB_BRANCH = 'main';
 export const GITHUB_RECIPES_PATH = 'public/data/recipes.json';
 export const GITHUB_CONFIG_STORAGE_KEY = 'geschmacksache_github_config_v1';

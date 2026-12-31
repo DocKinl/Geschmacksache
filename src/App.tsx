@@ -32,12 +32,13 @@ import { NavigationDrawer, type ListScope } from './components/NavigationDrawer'
 import { AccountModal } from './components/AccountModal';
 import { RecipeAssistantModal } from './components/RecipeAssistantModal';
 import { PreferencesModal } from './components/PreferencesModal';
+import { AiDisclaimerModal } from './components/AiDisclaimerModal';
 import { useAuth } from './context/AuthContext';
 import {
   fetchUserPreferencesFromCloud,
   saveUserPreferencesToCloud,
 } from './lib/userPreferencesCloud';
-import geschmacksacheLogo from './assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
+import geschmackssacheLogo from './assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
 import {
   applyAdaptiveSelection,
   getDefaultSelection,
@@ -187,6 +188,7 @@ export default function App() {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMode, setAssistantMode] = useState<'configure' | 'start'>('configure');
+  const [disclaimerOpen, setDisclaimerOpen] = useState(false);
 
   // Modals / Drawers
   const [ingredientsOpen, setIngredientsOpen] = useState(false);
@@ -954,12 +956,12 @@ export default function App() {
                 className="flex items-center gap-2.5 font-display text-xl sm:text-2xl font-semibold tracking-tight text-[#1F1B16] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <img
-                  src={geschmacksacheLogo}
+                  src={geschmackssacheLogo}
                   alt=""
                   aria-hidden="true"
                   className="w-8 h-8 rounded-lg object-cover border border-black/10 shrink-0"
                 />
-                <span>Geschmacksache</span>
+                <span>Geschmackssache</span>
               </button>
             </div>
 
@@ -1051,7 +1053,7 @@ export default function App() {
                 </p>
               )}
               <h1 className="font-display text-4xl sm:text-5xl font-semibold text-[#1F1B16] leading-tight">
-                {listScope === 'favorites' ? 'Deine Favoriten' : 'Kochen ist Geschmacksache.'}
+                {listScope === 'favorites' ? 'Deine Favoriten' : 'Kochen ist Geschmackssache.'}
               </h1>
               <p className="text-base sm:text-lg text-[#5C554C] mt-2.5 max-w-[54ch]">
                 {listScope === 'favorites'
@@ -1320,14 +1322,14 @@ export default function App() {
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex items-center justify-between gap-4 text-xs text-[#6B6257]">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src={geschmacksacheLogo}
+                src={geschmackssacheLogo}
                 alt=""
                 aria-hidden="true"
                 className="w-6 h-6 rounded-md object-cover border border-black/10 shrink-0"
               />
               <div className="min-w-0">
                 <span className="font-semibold text-[#1F1B16] block leading-tight">
-                  Geschmacksache
+                  Geschmackssache
                 </span>
                 <span className="hidden sm:block text-[10px] uppercase tracking-[0.12em] text-[#6B6257] mt-0.5 truncate">
                   Deine Küche · Deine Rezepte · Dein Geschmack
@@ -1335,9 +1337,18 @@ export default function App() {
               </div>
             </div>
 
-            <span className="text-xs text-[#6B6257] hidden sm:inline">
-              {canManageRecipes ? 'Admin-Konto aktiv' : ''}
-            </span>
+            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+              {canManageRecipes && (
+                <span className="text-xs text-[#6B6257] hidden sm:inline">Admin-Konto aktiv</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setDisclaimerOpen(true)}
+                className="min-h-[36px] px-2.5 rounded-lg text-xs text-[#6B6257] hover:text-[#1F1B16] hover:bg-[#F1EDE6] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Hinweis zu KI
+              </button>
+            </div>
           </div>
         </footer>
       )}
@@ -1449,6 +1460,9 @@ export default function App() {
           onCommittedToRepo={() => setHasUnpublishedRepoChanges(false)}
         />
       )}
+
+      {/* AI Transparency Disclaimer Modal */}
+      <AiDisclaimerModal open={disclaimerOpen} onClose={() => setDisclaimerOpen(false)} />
 
       {/* Quiet Toast Feedback */}
       {toast && (

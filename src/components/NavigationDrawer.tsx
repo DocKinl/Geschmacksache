@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { X, BookOpen, Heart, SlidersHorizontal, RotateCcw, User, ChefHat } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import geschmacksacheLogo from '../assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
+import geschmackssacheLogo from '../assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
 
 export type ListScope = 'all' | 'favorites';
 
@@ -68,13 +68,13 @@ export function NavigationDrawer({
         <div className="px-5 py-4 bg-white border-b border-[#E2DDD3] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src={geschmacksacheLogo}
+              src={geschmackssacheLogo}
               alt=""
               aria-hidden="true"
               className="w-7 h-7 rounded-lg object-cover border border-black/10 shrink-0"
             />
             <span className="font-display text-xl font-semibold text-[#1F1B16] truncate">
-              Geschmacksache
+              Geschmackssache
             </span>
           </div>
           <button

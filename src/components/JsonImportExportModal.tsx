@@ -472,7 +472,7 @@ export function JsonImportExportModal({
               <div className="p-4 rounded-2xl bg-[#F3EFE8] border border-[#E2DDD3] text-xs text-[#4A433B] leading-relaxed flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[#2D5A3D] shrink-0 mt-0.5" />
                 <p>
-                  Da Geschmacksache ohne eigenen Server direkt über GitHub Pages läuft, wird hier
+                  Da Geschmackssache ohne eigenen Server direkt über GitHub Pages läuft, wird hier
                   bewusst <strong>kein festes Passwort bzw. Token im Code</strong> hinterlegt.
                   Beim Start lädt die App alle Rezepte automatisch aus{' '}
                   <code>{cleanPath}</code>. Zum Zurückspeichern nutzt du entweder den schnellen
@@ -764,7 +764,7 @@ export function JsonImportExportModal({
                   onClick={() =>
                     triggerDownload(
                       exportedJson,
-                      `geschmacksache-${new Date().toISOString().slice(0, 10)}.json`,
+                      `geschmackssache-${new Date().toISOString().slice(0, 10)}.json`,
                     )
                   }
                   className="min-h-[48px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] text-white font-semibold text-sm flex items-center gap-2 cursor-pointer"

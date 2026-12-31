@@ -1,4 +1,4 @@
-# Geschmacksache – Security Specification (`security_spec.md`)
+# Geschmackssache – Security Specification (`security_spec.md`)
 
 ## Data Invariants
 1. **Strikte Trennung von Zugangsdaten und Profil:** E-Mail-Adressen und Passwörter existieren ausschließlich in Firebase Authentication. `/publicProfiles/{userId}` enthält niemals PII (`email`, `password`, `phone`, `address`).

@@ -86,7 +86,7 @@
     },
     "Recipe": {
       "title": "Recipe",
-      "description": "Rezept in der Geschmacksache-Sammlung (privat, zur Freigabe oder öffentlich).",
+      "description": "Rezept in der Geschmackssache-Sammlung (privat, zur Freigabe oder öffentlich).",
       "type": "object",
       "properties": {
         "id": {

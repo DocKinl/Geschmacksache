@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Geschmacksache",
-  "short_name": "Geschmacksache",
-  "description": "Kochen ist Geschmacksache. Finde Inspiration. Passe Rezepte an. Koche auf deine Art.",
+  "name": "Geschmackssache",
+  "short_name": "Geschmackssache",
+  "description": "Kochen ist Geschmackssache. Finde Inspiration. Passe Rezepte an. Koche auf deine Art.",
   "lang": "de",
   "start_url": "./",
   "scope": "./",
