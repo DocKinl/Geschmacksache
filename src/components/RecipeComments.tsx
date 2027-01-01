@@ -1,9 +1,13 @@
 import { useState } from 'react';
-import { MessageSquarePlus, Pencil, Trash2, Check, X } from 'lucide-react';
+import { MessageSquarePlus, Pencil, Trash2, Check, X, Lock } from 'lucide-react';
 import { RecipeComment } from '../types/recipe';
 
 interface RecipeCommentsProps {
   comments: RecipeComment[];
+  isSignedIn: boolean;
+  isEmailVerified: boolean;
+  isLoading?: boolean;
+  onOpenAccount: () => void;
   onAdd: (text: string) => void;
   onUpdate: (commentId: string, text: string) => void;
   onDelete: (commentId: string) => void;
@@ -25,6 +29,10 @@ function formatCommentDate(iso: string): string {
 
 export function RecipeComments({
   comments,
+  isSignedIn,
+  isEmailVerified,
+  isLoading = false,
+  onOpenAccount,
   onAdd,
   onUpdate,
   onDelete,
@@ -33,9 +41,11 @@ export function RecipeComments({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const canUseNotes = isSignedIn && isEmailVerified;
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canUseNotes) return;
     const trimmed = draft.trim();
     if (!trimmed) return;
     onAdd(trimmed);
@@ -65,48 +75,71 @@ export function RecipeComments({
       <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 pb-5 mb-5 border-b border-[#E9E4DB]">
         <div>
           <h2 className="font-display text-2xl font-semibold text-[#1F1B16]">
-            Eigene Notizen & Kommentare
+            Eigene Notizen &amp; Kommentare
           </h2>
           <p className="text-xs text-[#5C554C] mt-1">
-            Kommentare werden lokal auf diesem Gerät gespeichert.
+            Wird ausschließlich in deinem Benutzerkonto gespeichert – verfügbar auf allen deinen Geräten.
           </p>
         </div>
-        {comments.length > 0 && (
+        {canUseNotes && comments.length > 0 && (
           <span className="text-sm text-[#5C554C] tabular-nums shrink-0">
             {comments.length} {comments.length === 1 ? 'Eintrag' : 'Einträge'}
           </span>
         )}
       </div>
 
-      {/* Add new comment form */}
-      <form onSubmit={handleAddSubmit} className="space-y-3 mb-6">
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={3}
-          placeholder="z. B. „Mit 220 °C backen hat super geklappt“ oder „Etwas weniger Salz nehmen“..."
-          className="w-full p-4 rounded-2xl bg-[#FAF8F5] border border-[#D4CEC3] text-base text-[#1F1B16] placeholder:text-[#8A8277] resize-y"
-        />
-        <div className="flex justify-end">
+      {!canUseNotes ? (
+        <div className="p-5 rounded-2xl bg-[#FAF8F5] border border-[#E2DDD3] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3 text-sm text-[#4A433B] leading-relaxed">
+            <Lock className="w-4 h-4 text-[#5C554C] shrink-0 mt-0.5" />
+            <span>
+              {isSignedIn
+                ? 'Bitte bestätige deine E-Mail-Adresse, damit deine persönlichen Notizen sicher in deinem Konto gespeichert werden können.'
+                : 'Melde dich an, um persönliche Notizen ausschließlich in deinem Konto zu speichern und auf jedem Endgerät abzurufen.'}
+            </span>
+          </div>
           <button
-            type="submit"
-            disabled={!draft.trim()}
-            className="min-h-[48px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] disabled:opacity-40 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            type="button"
+            onClick={onOpenAccount}
+            className="min-h-[44px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <MessageSquarePlus className="w-4 h-4" />
-            Notiz speichern
+            {isSignedIn ? 'Konto prüfen' : 'Anmelden / Konto'}
           </button>
         </div>
-      </form>
+      ) : (
+        <>
+          {/* Add new comment form */}
+          <form onSubmit={handleAddSubmit} className="space-y-3 mb-6">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={3}
+              maxLength={2000}
+              placeholder="z. B. „Mit 220 °C backen hat super geklappt“ oder „Etwas weniger Salz nehmen“..."
+              className="w-full p-4 rounded-2xl bg-[#FAF8F5] border border-[#D4CEC3] text-base text-[#1F1B16] placeholder:text-[#8A8277] resize-y"
+            />
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                className="min-h-[48px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] disabled:opacity-40 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
+              >
+                <MessageSquarePlus className="w-4 h-4" />
+                Notiz speichern
+              </button>
+            </div>
+          </form>
 
-      {/* Comments list */}
-      {comments.length > 0 ? (
-        <div className="divide-y divide-[#E9E4DB]">
-          {comments.map((comment) => {
-            const isEditing = editingId === comment.id;
-            const isConfirmingDelete = confirmDeleteId === comment.id;
+          {/* Comments list */}
+          {isLoading ? (
+            <p className="text-sm text-[#5C554C]">Lade deine Notizen…</p>
+          ) : comments.length > 0 ? (
+            <div className="divide-y divide-[#E9E4DB]">
+              {comments.map((comment) => {
+                const isEditing = editingId === comment.id;
+                const isConfirmingDelete = confirmDeleteId === comment.id;
 
-            return (
+                return (
               <div key={comment.id} className="py-4 first:pt-1 last:pb-1">
                 {isEditing ? (
                   <div className="space-y-2.5">
@@ -202,10 +235,12 @@ export function RecipeComments({
             );
           })}
         </div>
-      ) : (
-        <p className="text-sm text-[#5C554C]">
-          Noch keine Notizen vorhanden. Halte hier deine Back-Ergebnisse oder Anpassungen fest.
-        </p>
+          ) : (
+            <p className="text-sm text-[#5C554C]">
+              Noch keine Notizen vorhanden. Halte hier deine Back-Ergebnisse oder Anpassungen fest.
+            </p>
+          )}
+        </>
       )}
     </section>
   );

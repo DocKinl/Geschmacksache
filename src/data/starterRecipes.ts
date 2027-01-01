@@ -42,6 +42,9 @@ export const STARTER_RECIPES: Recipe[] = [
     baseServings: 8,
     servingsLabel: 'Stück',
     prepMode: 'Von Hand',
+    sourceType: 'official',
+    course: 'bakery',
+    cookingMethods: ['baking'],
     imageIsAiGenerated: true,
     keywords: ['Brot', 'Brötchen', 'Backstahl', 'Von Hand', 'Kalte Gare'],
     equipment: [
@@ -86,6 +89,7 @@ export const STARTER_RECIPES: Recipe[] = [
               title: 'Stockgare (Raumtemperatur)',
               text: 'Teig abgedeckt bei Raumtemperatur (ca. 20–22 °C) ruhen lassen, bis er sich deutlich vergrößert hat. Die kalte Gare entfällt.',
               timerSec: 7200,
+              timeType: 'rest',
             },
             {
               stepId: 5,
@@ -114,6 +118,7 @@ export const STARTER_RECIPES: Recipe[] = [
               title: 'Kalte Gare (44 Std.)',
               text: 'Abgedeckt im Kühlschrank (ca. 4–6 °C) langsam reifen lassen. Durch die lange Reifezeit wurde die Hefemenge dezent reduziert.',
               timerSec: 158400,
+              timeType: 'rest',
             },
           ],
         },
@@ -135,6 +140,15 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Ansetzen & Autolyse',
         text: 'Wasser, Hefe (und ggf. Malz/Honig) verrühren. Mehl und Salz zugeben und grob vermischen, bis kein trockenes Mehl mehr sichtbar ist. Abgedeckt ruhen lassen.',
         timerSec: 1500,
+        timeType: 'rest',
+        ingredients: [
+          { name: 'Weizenmehl Type 550', amount: 500, unit: 'g' },
+          { name: 'Wasser (kalt)', amount: 380, unit: 'ml', note: '75–78% Hydration' },
+          { name: 'Salz', amount: 11, unit: 'g' },
+          { name: 'Frischhefe', amount: 4, unit: 'g' },
+          { name: 'Zucker/Honig/Backmalz', amount: 5, unit: 'g', optional: true },
+        ],
+        equipment: ['Große Schüssel (mit Abdeckung)'],
         withEquipment: [
           {
             requires: 'stand-mixer',
@@ -150,6 +164,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Öl einarbeiten',
         text: 'Olivenöl über den Teig geben und mit nassen Händen von außen nach innen einfalten.',
         timerSec: null,
+        timeType: 'active',
+        ingredients: [{ name: 'Olivenöl extra', amount: 18, unit: 'ml' }],
         withEquipment: [
           {
             requires: 'stand-mixer',
@@ -165,6 +181,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Stretch & Fold',
         text: 'Mit nassen Händen an einer Seite unter den Teig greifen, hochziehen und zur Mitte klappen (Schüssel viertelweise drehen).',
         timerSec: 2700,
+        timeType: 'rest',
         repeat: 4,
       },
       {
@@ -173,6 +190,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Kalte Gare',
         text: 'Abgedeckt im Kühlschrank reifen lassen.',
         timerSec: 43200,
+        timeType: 'rest',
       },
       {
         id: 5,
@@ -180,6 +198,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Aklimatisieren',
         text: 'Schüssel aus dem Kühlschrank nehmen und den Teig entspannen lassen.',
         timerSec: 4500,
+        timeType: 'rest',
       },
       {
         id: 6,
@@ -187,6 +206,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Backstahl vorheizen',
         text: 'Backstahl (mittlere Schiene) bei 250 °C Ober-/Unterhitze gründlich durchwärmen lassen. Während der Backstahl vorheizt, direkt parallel mit Schritt 7 (Abstechen & Formen) und anschließend Schritt 8 (Stückgare) fortfahren.',
         timerSec: 2100,
+        timeType: 'cook',
+        equipment: ['Backstahl'],
         parallelGroup: 'vorheizen-und-formen',
         parallelWith: 7,
         withoutEquipment: [
@@ -204,6 +225,9 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Abstechen & Formen',
         text: 'Teig auf viel Grieß/Mehl kippen (nicht kneten!) und in Rechtecke abstechen. Auf Backpapier legen.',
         timerSec: null,
+        timeType: 'active',
+        ingredients: [{ name: 'Hartweizengrieß', amount: 0, unit: 'n.B.', note: 'zum Arbeiten' }],
+        equipment: ['Backpapier'],
         parallelGroup: 'vorheizen-und-formen',
         parallelWith: 6,
       },
@@ -213,6 +237,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Stückgare',
         text: 'Abgedeckt ruhen lassen, bis die Teiglinge leicht aufgegangen sind.',
         timerSec: 1500,
+        timeType: 'rest',
         parallelGroup: 'vorheizen-und-formen',
         parallelWith: 6,
       },
@@ -222,6 +247,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Einschießen & Dampf',
         text: 'Brötchen auf den Stahl ziehen, sofort 50–100 ml heißes Wasser in die untere Schale gießen (oder sprühen) und Tür schließen.',
         timerSec: 600,
+        timeType: 'cook',
+        equipment: ['Untere Schale oder Sprühflasche (für Dampf)'],
         withoutEquipment: [
           {
             requires: 'oven-steam',
@@ -237,6 +264,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Ausbacken',
         text: 'Dampf kurz ablassen, auf 220–230 °C reduzieren und goldbraun backen, bis sie beim Klopfen hohl klingen.',
         timerSec: 600,
+        timeType: 'cook',
       },
       {
         id: 11,
@@ -244,6 +272,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Abkühlen',
         text: 'Auf einem Rost auskühlen lassen, damit die Krume nachsetzt.',
         timerSec: 1200,
+        timeType: 'rest',
+        equipment: ['Kuchengitter / Rost'],
       },
     ],
   },
@@ -254,6 +284,9 @@ export const STARTER_RECIPES: Recipe[] = [
     baseServings: 4,
     servingsLabel: 'Teiglinge',
     prepMode: 'Von Hand',
+    sourceType: 'official',
+    course: 'bakery',
+    cookingMethods: ['baking'],
     imageIsAiGenerated: true,
     keywords: ['Pizza', 'Backstein', 'Von Hand', 'Hefeteig'],
     equipment: ['Große Schüssel (mit Abdeckung)', 'Backstein'],
@@ -293,6 +326,7 @@ export const STARTER_RECIPES: Recipe[] = [
               title: 'Teiglinge formen & Kalte Gare',
               text: 'In 4 Kugeln abstechen, straff schleifen und abgedeckt im Kühlschrank (4–6 °C) reifen lassen. Vor dem Backen ca. 60 Min. bei Raumtemperatur entspannen lassen.',
               timerSec: 86400,
+              timeType: 'rest',
             },
           ],
         },
@@ -309,6 +343,7 @@ export const STARTER_RECIPES: Recipe[] = [
               title: 'Teiglinge formen & Kalte Gare (48 Std.)',
               text: 'In 4 Kugeln abstechen, straff schleifen und abgedeckt im Kühlschrank (4–6 °C) 48 Std. reifen lassen. Hefemenge wurde dezent reduziert; vor dem Backen ca. 60–90 Min. akklimatisieren lassen.',
               timerSec: 172800,
+              timeType: 'rest',
             },
           ],
         },
@@ -328,6 +363,12 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Autolyse / Grobes Mischen',
         text: 'Mehl und kaltes Wasser kurz vermengen, bis kein trockenes Mehl mehr sichtbar ist.',
         timerSec: 900,
+        timeType: 'rest',
+        ingredients: [
+          { name: 'Weizenmehl (Typ 405 oder 550)', amount: 600, unit: 'g' },
+          { name: 'Wasser (kalt)', amount: 390, unit: 'ml' },
+        ],
+        equipment: ['Große Schüssel (mit Abdeckung)'],
       },
       {
         id: 2,
@@ -335,6 +376,12 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Hefe & Salz einarbeiten',
         text: 'Hefe einrühren, nach 2 Minuten Salz und Olivenöl zugeben und geschmeidig kneten.',
         timerSec: 600,
+        timeType: 'active',
+        ingredients: [
+          { name: 'Salz', amount: 15, unit: 'g' },
+          { name: 'Frischhefe', amount: 2, unit: 'g' },
+          { name: 'Olivenöl', amount: 1, unit: 'EL' },
+        ],
         withEquipment: [
           {
             requires: 'stand-mixer',
@@ -350,6 +397,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Teig falten (Stretch & Fold)',
         text: 'Teig am Rand packen, leicht hochziehen und zur Mitte falten. Schüssel viertel Tour drehen, 4x wiederholen.',
         timerSec: 900,
+        timeType: 'rest',
       },
       {
         id: 4,
@@ -357,6 +405,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Teiglinge formen & ruhen',
         text: 'In 4 Kugeln abstechen, straff schleifen und abgedeckt gehen lassen.',
         timerSec: 1800,
+        timeType: 'rest',
+        equipment: ['Backstein'],
       },
     ],
   },
@@ -367,6 +417,9 @@ export const STARTER_RECIPES: Recipe[] = [
     baseServings: 4,
     servingsLabel: 'Pizzen',
     prepMode: 'Von Hand',
+    sourceType: 'official',
+    course: 'sauce',
+    cookingMethods: ['no-cook'],
     imageIsAiGenerated: true,
     keywords: ['Pizza', 'Soße', 'Tomate', 'Von Hand', 'Schnell'],
     equipment: ['Schüssel (mit Abdeckung)', 'Gabel'],
@@ -386,6 +439,9 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Tomaten zerdrücken',
         text: 'Geschälte Tomaten in eine Schüssel geben und von Hand oder mit einer Gabel grob zerdrücken (nicht schaumig pürieren, damit die Soße schön sämig bleibt).',
         timerSec: null,
+        timeType: 'active',
+        ingredients: [{ name: 'San-Marzano-Tomaten (geschält, Dose)', amount: 400, unit: 'g' }],
+        equipment: ['Schüssel (mit Abdeckung)', 'Gabel'],
         withEquipment: [
           {
             requires: 'food-processor',
@@ -401,6 +457,15 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Würzen & abschmecken',
         text: 'Olivenöl, Salz, Oregano und optional fein gehackten Knoblauch unterrühren. Frisches Basilikum zerzupfen und unterheben. Nach Geschmack mit einer Prise Zucker und Pfeffer abrunden.',
         timerSec: null,
+        timeType: 'active',
+        ingredients: [
+          { name: 'Olivenöl extra', amount: 15, unit: 'ml' },
+          { name: 'Salz', amount: 4, unit: 'g' },
+          { name: 'Knoblauchzehe', amount: 1, unit: 'Zehe', note: 'fein gehackt oder gepresst', optional: true },
+          { name: 'Oregano (getrocknet)', amount: 1, unit: 'TL' },
+          { name: 'Basilikum (frisch)', amount: 0, unit: 'n.B.', note: 'ein paar Blätter, gezupft' },
+          { name: 'Zucker & schwarzer Pfeffer', amount: 0, unit: 'n.B.', note: 'zum Abschmecken', optional: true },
+        ],
       },
       {
         id: 3,
@@ -408,6 +473,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Durchziehen lassen',
         text: 'Soße abgedeckt kurz ziehen lassen, damit sich die Aromen verbinden. Direkt dünn auf den ausgerollten Pizzaboden streichen.',
         timerSec: 900,
+        timeType: 'rest',
       },
     ],
   },
@@ -418,6 +484,9 @@ export const STARTER_RECIPES: Recipe[] = [
     baseServings: 40,
     servingsLabel: 'Plätzchen',
     prepMode: 'Von Hand',
+    sourceType: 'official',
+    course: 'bakery',
+    cookingMethods: ['baking'],
     imageIsAiGenerated: true,
     keywords: ['Plätzchen', 'Weihnachten', 'Backen', 'Mürbeteig', 'Verzierung'],
     equipment: [
@@ -451,6 +520,15 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Teig rasch verkneten',
         text: 'Mehl, kalte Butterstücke, Zucker, Vanille, Ei und eine Prise Salz zügig zu einem glatten Mürbeteig verkneten (nicht zu lange kneten, sonst wird er zäh).',
         timerSec: null,
+        timeType: 'active',
+        ingredients: [
+          { name: 'Weizenmehl (Type 405)', amount: 250, unit: 'g' },
+          { name: 'Butter (kalt, in Stücken)', amount: 125, unit: 'g' },
+          { name: 'Zucker', amount: 100, unit: 'g' },
+          { name: 'Vanillezucker / Mark einer Vanilleschote', amount: 1, unit: 'Pck.', optional: true },
+          { name: 'Ei (Größe M, zimmerwarm)', amount: 1, unit: 'Stück' },
+          { name: 'Salz', amount: 1, unit: 'Prise', note: 'ca. 0,5 g' },
+        ],
         withEquipment: [
           {
             requires: 'hand-mixer',
@@ -472,6 +550,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Teig kaltstellen',
         text: 'Den Teig zu einer flachen Scheibe formen, in Frischhaltefolie oder eine Dose wickeln und im Kühlschrank ruhen lassen.',
         timerSec: 3600,
+        timeType: 'rest',
+        equipment: ['Frischhaltefolie oder Dose'],
       },
       {
         id: 3,
@@ -479,6 +559,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Ausrollen & Ausstechen',
         text: 'Teig auf leicht bemehlter Arbeitsfläche ca. 3–4 mm dick ausrollen, Motive ausstechen und auf mit Backpapier belegte Bleche legen.',
         timerSec: null,
+        timeType: 'active',
+        equipment: ['Nudelholz', 'Ausstechformen', 'Backbleche & Backpapier'],
       },
       {
         id: 4,
@@ -486,6 +568,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Rohlinge kurz kühlen',
         text: 'Die ausgestochenen Plätzchen kurz kaltstellen, damit sie beim Backen ihre Form behalten.',
         timerSec: 900,
+        timeType: 'rest',
       },
       {
         id: 5,
@@ -493,6 +576,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Ofen vorheizen',
         text: 'Den Backofen auf 180 °C Ober-/Unterhitze (oder 160 °C Umluft) vorheizen.',
         timerSec: 600,
+        timeType: 'cook',
       },
       {
         id: 6,
@@ -500,6 +584,7 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Plätzchen backen',
         text: 'Auf mittlerer Schiene hellgoldgelb backen (Ränder leicht gebräunt). Nach Ablauf kurz prüfen und bei Bedarf 1–2 Minuten nachziehen lassen.',
         timerSec: 600,
+        timeType: 'cook',
       },
       {
         id: 7,
@@ -507,6 +592,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Vollständig abkühlen lassen',
         text: 'Plätzchen mit dem Backpapier vom Blech ziehen und auf einem Kuchengitter komplett auskühlen lassen, bevor verziert wird.',
         timerSec: 1800,
+        timeType: 'rest',
+        equipment: ['Kuchengitter'],
       },
       {
         id: 8,
@@ -514,6 +601,12 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Guss anrühren & verzieren',
         text: 'Puderzucker mit Zitronensaft oder Wasser klumpenfrei zu einem dickflüssigen Guss verrühren. Plätzchen bestreichen, besprühen oder mit Streuseln bzw. Schokolade verzieren.',
         timerSec: null,
+        timeType: 'active',
+        ingredients: [
+          { name: 'Puderzucker (für Zuckerguss)', amount: 150, unit: 'g', optional: true },
+          { name: 'Zitronensaft (oder Wasser für Guss)', amount: 2, unit: 'EL', optional: true },
+          { name: 'Streusel / Schokoglasur', amount: 0, unit: 'n.B.', optional: true, note: 'nach Geschmack' },
+        ],
       },
       {
         id: 9,
@@ -521,6 +614,8 @@ export const STARTER_RECIPES: Recipe[] = [
         title: 'Verzierung trocknen lassen',
         text: 'Die verzierten Plätzchen ungestört trocknen bzw. fest werden lassen, bevor sie luftdicht in Blechdosen geschichtet werden.',
         timerSec: 2700,
+        timeType: 'rest',
+        equipment: ['Blechdosen'],
       },
     ],
   },

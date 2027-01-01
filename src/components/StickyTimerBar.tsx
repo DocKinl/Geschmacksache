@@ -23,9 +23,15 @@ export function StickyTimerBar({
 }: StickyTimerBarProps) {
   if (timers.length === 0) return null;
 
-  // Sort: finished first, then running by soonest to finish, then paused
+  // Sort: ringing (finished or minReached) first, then running by soonest to finish, then paused
   const sorted = [...timers].sort((a, b) => {
-    const rank = (t: ActiveTimer) => (t.status === 'finished' ? 0 : t.status === 'running' ? 1 : 2);
+    const rank = (t: ActiveTimer) => {
+      const isRinging =
+        (t.status === 'finished' || (t.phase === 'max' && t.minReached)) && !t.silenced;
+      if (isRinging || t.status === 'finished') return 0;
+      if (t.status === 'running') return 1;
+      return 2;
+    };
     const diff = rank(a) - rank(b);
     if (diff !== 0) return diff;
     return getRemainingMs(a, a.durationSec) - getRemainingMs(b, b.durationSec);
@@ -33,7 +39,7 @@ export function StickyTimerBar({
 
   return (
     <div
-      className="sticky top-0 z-50 bg-[#1F1B16] text-white border-b border-white/10 shadow-md pt-safe"
+      className="sticky top-0 z-50 bg-[#1F1B16] text-white border-b border-white/10 shadow-md pt-safe print:hidden"
       role="region"
       aria-label="Aktive Timer"
     >
@@ -42,14 +48,18 @@ export function StickyTimerBar({
           const remaining = getRemainingMs(timer, timer.durationSec);
           const isFinished = timer.status === 'finished';
           const isRunning = timer.status === 'running';
+          const isMinRinging = Boolean(
+            timer.phase === 'max' && timer.minReached && isRunning && !timer.silenced,
+          );
+          const isInMaxPhase = Boolean(timer.phase === 'max' && !isFinished);
 
           return (
             <div
               key={timer.key}
               className={`flex items-center gap-1 rounded-xl shrink-0 transition-colors ${
-                isFinished && !timer.silenced
+                (isFinished && !timer.silenced) || isMinRinging
                   ? 'animate-timer-finished'
-                  : isFinished
+                  : isFinished || isInMaxPhase
                     ? 'bg-[#B45309] text-white'
                     : isRunning
                       ? 'bg-[#2D5A3D] text-white'
@@ -62,15 +72,20 @@ export function StickyTimerBar({
                 className="flex items-center gap-2.5 pl-3 pr-2 py-2 min-h-[40px] text-left cursor-pointer rounded-l-xl hover:bg-black/15 transition-colors whitespace-nowrap"
                 title={`Zu „${timer.recipeTitle} – ${timer.stepTitle}“ springen`}
               >
-                {isFinished ? (
+                {isFinished || isMinRinging ? (
                   <BellRing className="w-4 h-4 shrink-0" />
                 ) : (
                   <TimerIcon className="w-4 h-4 shrink-0 opacity-90" />
                 )}
                 <span className="font-mono font-semibold text-sm tabular-nums leading-none">
-                  {isFinished ? 'Fertig!' : formatCountdownMs(remaining)}
+                  {isFinished
+                    ? 'Fertig!'
+                    : isMinRinging
+                      ? `+${formatCountdownMs(remaining)}`
+                      : formatCountdownMs(remaining)}
                 </span>
                 <span className="text-xs opacity-90 max-w-[140px] sm:max-w-[210px] truncate leading-none">
+                  {isMinRinging ? 'Min. erreicht · ' : ''}
                   {timer.stepTitle}
                   <span className="hidden sm:inline opacity-75"> · {timer.recipeTitle}</span>
                 </span>
@@ -107,18 +122,34 @@ export function StickyTimerBar({
                     </button>
                   </>
                 ) : isRunning ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPause(timer.key);
-                    }}
-                    className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-black/20 cursor-pointer"
-                    aria-label="Timer pausieren"
-                    title="Pausieren"
-                  >
-                    <Pause className="w-3.5 h-3.5" />
-                  </button>
+                  <>
+                    {isMinRinging && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSilence(timer.key);
+                        }}
+                        className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-black/20 cursor-pointer"
+                        aria-label="Ersten Alarm stummschalten"
+                        title="Ton aus (läuft weiter)"
+                      >
+                        <VolumeX className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPause(timer.key);
+                      }}
+                      className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-black/20 cursor-pointer"
+                      aria-label="Timer pausieren"
+                      title="Pausieren"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                    </button>
+                  </>
                 ) : (
                   <>
                     <button

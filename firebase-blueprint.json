@@ -23,6 +23,29 @@
           "enum": ["alias", "real-name", "anonymous"],
           "description": "Festlegung des Nutzers, wie er öffentlich erscheinen möchte."
         },
+        "profileEnabled": {
+          "type": "boolean",
+          "description": "Opt-in: Nur bei true ist die öffentliche Profilseite für andere sichtbar."
+        },
+        "allowFollowers": {
+          "type": "boolean",
+          "description": "Opt-in: Nur bei true (und aktivem Profil) dürfen andere Nutzer folgen."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optionale Kurzbeschreibung auf der Profilseite."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optionaler Ort oder Region."
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optionale Spezialität (z. B. Sauerteig, Pasta)."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -84,6 +107,142 @@
       },
       "required": ["recipeId", "createdAt"]
     },
+    "UserSavedRecipe": {
+      "title": "UserSavedRecipe",
+      "description": "Privater Eintrag auf der Merkliste oder im persönlichen Kochbuch eines Nutzers.",
+      "type": "object",
+      "properties": {
+        "recipeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID des gespeicherten Rezepts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel."
+        }
+      },
+      "required": ["recipeId", "createdAt"]
+    },
+    "UserNote": {
+      "title": "UserNote",
+      "description": "Persönliche, kontogebundene Notiz zu einem Rezept (strikt owner-only).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Eindeutige Notiz-ID."
+        },
+        "recipeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID des zugehörigen Rezepts."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Inhalt der persönlichen Notiz."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der Erstellung."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der letzten Änderung."
+        }
+      },
+      "required": ["id", "recipeId", "text", "createdAt", "updatedAt"]
+    },
+    "RecipeRating": {
+      "title": "RecipeRating",
+      "description": "Öffentliche 0–10 Kochlöffel-Bewertung eines verifizierten Nutzers (Schwierigkeit & Endergebnis).",
+      "type": "object",
+      "properties": {
+        "recipeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID des bewerteten Rezepts."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID des bewertenden Nutzers."
+        },
+        "difficulty": {
+          "type": "number",
+          "description": "Schwierigkeit (0 bis 10 Kochlöffel, optional)."
+        },
+        "result": {
+          "type": "number",
+          "description": "Endergebnis (0 bis 10 Kochlöffel, optional)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der Bewertung."
+        }
+      },
+      "required": ["recipeId", "userId", "updatedAt"]
+    },
+    "UserCookedRecipe": {
+      "title": "UserCookedRecipe",
+      "description": "Privater Eintrag über bereits nachgekochte Rezepte eines Nutzers.",
+      "type": "object",
+      "properties": {
+        "recipeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "count": { "type": "number" },
+        "cookedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipeId", "count", "cookedAt"]
+    },
+    "RecipeCookedMarker": {
+      "title": "RecipeCookedMarker",
+      "description": "Anonymer Nachgekocht-Nachweis für die Community-Zählung (ohne personenbezogene Daten).",
+      "type": "object",
+      "properties": {
+        "recipeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cookedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipeId", "userId", "cookedAt"]
+    },
+    "FollowingEntry": {
+      "title": "FollowingEntry",
+      "description": "Private Liste der Autoren, denen ein Nutzer folgt (strikt owner-only).",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "createdAt"]
+    },
+    "FollowerEdge": {
+      "title": "FollowerEdge",
+      "description": "Öffentlich zählbarer Follower-Eintrag unter einem Profil (nur bei profileEnabled & allowFollowers).",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "followerUid", "createdAt"]
+    },
     "Recipe": {
       "title": "Recipe",
       "description": "Rezept in der Geschmackssache-Sammlung (privat, zur Freigabe oder öffentlich).",
@@ -141,6 +300,15 @@
           "enum": ["private", "pending", "public"],
           "description": "Sichtbarkeit des Rezepts."
         },
+        "course": {
+          "type": "string",
+          "enum": ["starter", "main", "side", "dessert", "bakery", "sauce", "breakfast", "snack", "drink"],
+          "description": "Gang bzw. Hauptkategorie des Rezepts."
+        },
+        "cookingMethods": {
+          "type": "array",
+          "description": "Zubereitungsarten (max. 3: cooking, baking, no-cook)."
+        },
         "keywords": {
           "type": "array",
           "description": "Begrenzte Liste von Schlagwörtern (max. 15)."
@@ -171,6 +339,35 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Optionale Referenz auf das ursprüngliche Inspirationsrezept."
+        },
+        "adaptiveConfig": {
+          "type": "object",
+          "description": "Optionale dynamische Anpassungskonfiguration (Hefewechsel, Zeitplan, Geräte-Alternativen)."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["official", "community", "restaurant"],
+          "description": "Herkunft des Rezepts (Geschmackssache-Rezept, Community-Rezept oder Restaurant-Rezept)."
+        },
+        "restaurantName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optionaler Name des Restaurants bei Restaurant-Rezepten."
+        },
+        "restaurantLocation": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optionaler Ort/Stadt des Restaurants."
+        },
+        "restaurantWebsite": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optionale HTTPS-Website des Restaurants."
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optionaler HTTPS-Link zu einem YouTube-Kochvideo."
         },
         "createdAt": {
           "type": "string",
@@ -282,12 +479,44 @@
         }
       },
       "required": ["uid"]
+    },
+    "ShoppingList": {
+      "title": "ShoppingList (geplant)",
+      "description": "Geplante geteilte Einkaufsliste für Haushalte, WGs und Paare. Zugriff künftig ausschließlich über Subcollection members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ShoppingListItem": {
+      "title": "ShoppingListItem (geplant)",
+      "description": "Geplanter Eintrag einer geteilten Einkaufsliste (inkl. Menge, Einheit und optionaler Rezept-Referenz).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "checked": { "type": "boolean" },
+        "sourceRecipeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "amount", "unit", "checked", "addedByUserId", "updatedAt"]
     }
   },
   "firestore": {
     "/publicProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
-      "description": "Öffentliche Anzeigenamen (Alias/Klarname/Anonym) getrennt von privaten Anmeldedaten."
+      "description": "Öffentliche Profile (Opt-in für Profilseite & Follower) getrennt von privaten Anmeldedaten."
+    },
+    "/publicProfiles/{userId}/followers/{followerUid}": {
+      "schema": { "$ref": "#/entities/FollowerEdge" },
+      "description": "Follower eines Profils (nur erstellbar, wenn profileEnabled & allowFollowers aktiv sind)."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPrivateSettings" },
@@ -297,9 +526,37 @@
       "schema": { "$ref": "#/entities/UserFavorite" },
       "description": "Private Favoriten eines Nutzers (strikt owner-only)."
     },
+    "/users/{userId}/watchlist/{recipeId}": {
+      "schema": { "$ref": "#/entities/UserSavedRecipe" },
+      "description": "Private Merkliste eines Nutzers (strikt owner-only)."
+    },
+    "/users/{userId}/cookbook/{recipeId}": {
+      "schema": { "$ref": "#/entities/UserSavedRecipe" },
+      "description": "Persönliches Kochbuch eines Nutzers (strikt owner-only)."
+    },
+    "/users/{userId}/cooked/{recipeId}": {
+      "schema": { "$ref": "#/entities/UserCookedRecipe" },
+      "description": "Persönliche Nachgekocht-Historie eines Nutzers (strikt owner-only)."
+    },
+    "/users/{userId}/following/{targetUid}": {
+      "schema": { "$ref": "#/entities/FollowingEntry" },
+      "description": "Liste der Köch:innen, denen der Nutzer folgt (strikt owner-only)."
+    },
+    "/users/{userId}/notes/{recipeId}/entries/{noteId}": {
+      "schema": { "$ref": "#/entities/UserNote" },
+      "description": "Persönliche, kontogebundene Notizen & Kommentare zu Rezepten (strikt owner-only)."
+    },
     "/recipes/{recipeId}": {
       "schema": { "$ref": "#/entities/Recipe" },
       "description": "Rezepte mit Sichtbarkeit private, pending oder public."
+    },
+    "/recipes/{recipeId}/ratings/{userId}": {
+      "schema": { "$ref": "#/entities/RecipeRating" },
+      "description": "Bewertungen (0–10 Kochlöffel für Schwierigkeit und Endergebnis)."
+    },
+    "/recipes/{recipeId}/cooked/{userId}": {
+      "schema": { "$ref": "#/entities/RecipeCookedMarker" },
+      "description": "Anonyme Nachgekocht-Nachweise für die Community-Zählung."
     },
     "/recipes/{recipeId}/changes/{changeId}": {
       "schema": { "$ref": "#/entities/RecipeChange" },

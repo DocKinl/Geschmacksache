@@ -282,6 +282,9 @@ export function applyAdaptiveSelection(
         }
         updated.timerSec = ov.timerSec;
       }
+      if (ov.timeType !== undefined) {
+        updated.timeType = ov.timeType;
+      }
     }
 
     // Apply withoutEquipment fallback when user lacks the required appliance

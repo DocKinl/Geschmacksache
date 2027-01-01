@@ -31,6 +31,14 @@ import { auth, db, OperationType, handleFirestoreError } from '../lib/firebase';
 
 export type PublicDisplayMode = 'alias' | 'real-name' | 'anonymous';
 
+export interface ProfilePageOptions {
+  profileEnabled: boolean;
+  allowFollowers: boolean;
+  bio: string;
+  location: string;
+  specialty: string;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -39,6 +47,11 @@ export interface AuthUser {
   displayName?: string;
   publicDisplayName: string;
   displayMode: PublicDisplayMode;
+  profileEnabled: boolean;
+  allowFollowers: boolean;
+  bio: string;
+  location: string;
+  specialty: string;
   provider: 'email' | 'google';
 }
 
@@ -65,6 +78,7 @@ export interface AuthContextValue {
   updatePublicProfile: (
     displayName: string,
     displayMode: PublicDisplayMode,
+    options?: Partial<ProfilePageOptions>,
   ) => Promise<AuthResult>;
   logout: () => Promise<void>;
   deleteAccountDataAndLogout: () => Promise<AuthResult>;
@@ -117,21 +131,39 @@ function translateAuthError(error: unknown): string {
   }
 }
 
+interface LoadedProfile extends ProfilePageOptions {
+  publicDisplayName: string;
+  displayMode: PublicDisplayMode;
+}
+
+const DEFAULT_PROFILE_OPTIONS: ProfilePageOptions = {
+  profileEnabled: false,
+  allowFollowers: false,
+  bio: '',
+  location: '',
+  specialty: '',
+};
+
 async function fetchOrCreatePublicProfile(
   fbUser: FirebaseUser,
   preferredName?: string,
   preferredMode?: PublicDisplayMode,
-): Promise<{ publicDisplayName: string; displayMode: PublicDisplayMode }> {
+): Promise<LoadedProfile> {
   const path = `publicProfiles/${fbUser.uid}`;
   const ref = doc(db, 'publicProfiles', fbUser.uid);
 
   let existingMode: PublicDisplayMode | null = null;
   let existingName: string | null = null;
+  let profileEnabled = false;
+  let allowFollowers = false;
+  let bio = '';
+  let location = '';
+  let specialty = '';
 
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      const data = snap.data() as { displayName?: string; displayMode?: PublicDisplayMode };
+      const data = snap.data() as Record<string, unknown>;
       if (typeof data.displayName === 'string' && data.displayName.trim()) {
         existingName = data.displayName.trim();
       }
@@ -142,6 +174,11 @@ async function fetchOrCreatePublicProfile(
       ) {
         existingMode = data.displayMode;
       }
+      profileEnabled = data.profileEnabled === true;
+      allowFollowers = profileEnabled && data.allowFollowers === true;
+      bio = typeof data.bio === 'string' ? data.bio : '';
+      location = typeof data.location === 'string' ? data.location : '';
+      specialty = typeof data.specialty === 'string' ? data.specialty : '';
     }
   } catch (err) {
     // Only fail loudly on permission errors if user is verified
@@ -158,13 +195,15 @@ async function fetchOrCreatePublicProfile(
     'Hobbykoch';
   const finalName = sanitizeDisplayName(fallbackName, finalMode);
 
-  // Create profile document automatically on first verified login
+  // Create profile document automatically on first verified login (opt-in profile page stays OFF by default)
   if (!existingName && fbUser.emailVerified) {
     try {
       await setDoc(ref, {
         uid: fbUser.uid,
         displayName: finalName,
         displayMode: finalMode,
+        profileEnabled: false,
+        allowFollowers: false,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
@@ -172,13 +211,18 @@ async function fetchOrCreatePublicProfile(
     }
   }
 
-  return { publicDisplayName: finalName, displayMode: finalMode };
+  return {
+    publicDisplayName: finalName,
+    displayMode: finalMode,
+    profileEnabled,
+    allowFollowers,
+    bio,
+    location,
+    specialty,
+  };
 }
 
-function buildAuthUser(
-  fbUser: FirebaseUser,
-  profile: { publicDisplayName: string; displayMode: PublicDisplayMode },
-): AuthUser {
+function buildAuthUser(fbUser: FirebaseUser, profile: LoadedProfile): AuthUser {
   const email = fbUser.email ?? '';
   return {
     id: fbUser.uid,
@@ -188,6 +232,11 @@ function buildAuthUser(
     displayName: profile.publicDisplayName,
     publicDisplayName: profile.publicDisplayName,
     displayMode: profile.displayMode,
+    profileEnabled: profile.profileEnabled,
+    allowFollowers: profile.profileEnabled ? profile.allowFollowers : false,
+    bio: profile.bio,
+    location: profile.location,
+    specialty: profile.specialty,
     provider: getProviderType(fbUser),
   };
 }
@@ -213,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           buildAuthUser(fbUser, {
             publicDisplayName: fbUser.displayName?.trim() || 'Hobbykoch',
             displayMode: 'alias',
+            ...DEFAULT_PROFILE_OPTIONS,
           }),
         );
       } finally {
@@ -287,6 +337,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const user = buildAuthUser(cred.user, {
           publicDisplayName: safeName,
           displayMode,
+          ...DEFAULT_PROFILE_OPTIONS,
         });
         setCurrentUser(user);
         return {
@@ -339,7 +390,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updatePublicProfile = useCallback(
-    async (displayName: string, displayMode: PublicDisplayMode): Promise<AuthResult> => {
+    async (
+      displayName: string,
+      displayMode: PublicDisplayMode,
+      options?: Partial<ProfilePageOptions>,
+    ): Promise<AuthResult> => {
       const fbUser = auth.currentUser;
       if (!fbUser) {
         return { ok: false, message: 'Bitte melde dich zuerst an.' };
@@ -358,27 +413,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsLoading(true);
       try {
         const snap = await getDoc(ref);
+        const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+        const nextProfileEnabled =
+          options?.profileEnabled !== undefined
+            ? Boolean(options.profileEnabled)
+            : existingData.profileEnabled === true;
+        const nextAllowFollowers = nextProfileEnabled
+          ? options?.allowFollowers !== undefined
+            ? Boolean(options.allowFollowers)
+            : existingData.allowFollowers === true
+          : false;
+        const nextBio =
+          options?.bio !== undefined
+            ? options.bio.trim().slice(0, 300)
+            : typeof existingData.bio === 'string'
+              ? existingData.bio
+              : '';
+        const nextLocation =
+          options?.location !== undefined
+            ? options.location.trim().slice(0, 60)
+            : typeof existingData.location === 'string'
+              ? existingData.location
+              : '';
+        const nextSpecialty =
+          options?.specialty !== undefined
+            ? options.specialty.trim().slice(0, 60)
+            : typeof existingData.specialty === 'string'
+              ? existingData.specialty
+              : '';
+
+        const payload: Record<string, unknown> = {
+          displayName: safeName,
+          displayMode,
+          profileEnabled: nextProfileEnabled,
+          allowFollowers: nextAllowFollowers,
+          bio: nextBio,
+          location: nextLocation,
+          specialty: nextSpecialty,
+          updatedAt: serverTimestamp(),
+        };
+
         if (snap.exists()) {
-          await updateDoc(ref, {
-            displayName: safeName,
-            displayMode,
-            updatedAt: serverTimestamp(),
-          });
+          await updateDoc(ref, payload);
         } else {
           await setDoc(ref, {
             uid: fbUser.uid,
-            displayName: safeName,
-            displayMode,
-            updatedAt: serverTimestamp(),
+            ...payload,
           });
         }
         await updateProfile(fbUser, { displayName: safeName });
         const nextUser = buildAuthUser(fbUser, {
           publicDisplayName: safeName,
           displayMode,
+          profileEnabled: nextProfileEnabled,
+          allowFollowers: nextAllowFollowers,
+          bio: nextBio,
+          location: nextLocation,
+          specialty: nextSpecialty,
         });
         setCurrentUser(nextUser);
-        return { ok: true, user: nextUser, message: 'Öffentlicher Anzeigename gespeichert.' };
+        return { ok: true, user: nextUser, message: 'Profil & Einstellungen gespeichert.' };
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       } finally {

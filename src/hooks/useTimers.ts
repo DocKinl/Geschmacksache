@@ -21,6 +21,33 @@ function loadStoredTimers(): ActiveTimer[] {
         if (t.status === 'running' && typeof t.endTimeMs === 'number') {
           const remaining = t.endTimeMs - now;
           if (remaining <= 0) {
+            const hasRange = Boolean(t.maxDurationSec && t.maxDurationSec > t.durationSec);
+            if (hasRange && (t.phase ?? 'min') === 'min') {
+              const extraMs = (t.maxDurationSec! - t.durationSec) * 1000;
+              const maxEndMs = t.endTimeMs + extraMs;
+              const maxRemaining = maxEndMs - now;
+              if (maxRemaining > 0) {
+                return {
+                  ...t,
+                  phase: 'max' as const,
+                  minReached: true,
+                  remainingMs: maxRemaining,
+                  endTimeMs: maxEndMs,
+                  status: 'running' as const,
+                  silenced: false,
+                };
+              }
+              return {
+                ...t,
+                phase: 'max' as const,
+                minReached: true,
+                remainingMs: 0,
+                endTimeMs: null,
+                status: 'finished' as const,
+                finishedAtMs: maxEndMs,
+                silenced: false,
+              };
+            }
             return {
               ...t,
               remainingMs: 0,
@@ -63,6 +90,36 @@ export function useTimers() {
         if (t.status === 'running' && t.endTimeMs !== null) {
           const remaining = t.endTimeMs - now;
           if (remaining <= 0) {
+            const hasRange = Boolean(t.maxDurationSec && t.maxDurationSec > t.durationSec);
+            if (hasRange && (t.phase ?? 'min') === 'min') {
+              const extraMs = (t.maxDurationSec! - t.durationSec) * 1000;
+              const maxEndMs = t.endTimeMs + extraMs;
+              const maxRemaining = maxEndMs - now;
+              changed = true;
+              shouldPlayChime = true;
+              lastChimeRef.current[t.key] = now;
+              if (maxRemaining > 0) {
+                return {
+                  ...t,
+                  phase: 'max' as const,
+                  minReached: true,
+                  remainingMs: maxRemaining,
+                  endTimeMs: maxEndMs,
+                  status: 'running' as const,
+                  silenced: false,
+                };
+              }
+              return {
+                ...t,
+                phase: 'max' as const,
+                minReached: true,
+                remainingMs: 0,
+                endTimeMs: null,
+                status: 'finished' as const,
+                silenced: false,
+                finishedAtMs: now,
+              };
+            }
             changed = true;
             shouldPlayChime = true;
             lastChimeRef.current[t.key] = now;
@@ -74,6 +131,14 @@ export function useTimers() {
               silenced: false,
               finishedAtMs: now,
             };
+          }
+          // Repeat chime while in phase 'max' after min alarm fired until user silences it
+          if (t.phase === 'max' && t.minReached && !t.silenced) {
+            const lastPlayed = lastChimeRef.current[t.key] ?? 0;
+            if (now - lastPlayed >= 5500) {
+              lastChimeRef.current[t.key] = now;
+              shouldPlayChime = true;
+            }
           }
           return t;
         }
@@ -121,19 +186,19 @@ export function useTimers() {
   }, [hasActiveOrFinished, checkTimers]);
 
   const startOrResumeTimer = useCallback((recipe: Recipe, step: RecipeStep, stepIndex: number) => {
-    if (!step.timerSec || step.timerSec <= 0) return;
+    if (!step.timerSec || step.timerSec <= 0 || step.timerEnabled === false) return;
     unlockAudio();
     const key = makeTimerKey(recipe.id, step.id);
     const now = Date.now();
+    const maxSec =
+      step.timerMaxSec && step.timerMaxSec > step.timerSec ? step.timerMaxSec : null;
 
     setTimers((prev) => {
       const existing = prev.find((t) => t.key === key);
       if (existing) {
         if (existing.status === 'running') return prev;
-        const baseRemaining =
-          existing.status === 'finished' || existing.remainingMs <= 0
-            ? step.timerSec! * 1000
-            : existing.remainingMs;
+        const restarting = existing.status === 'finished' || existing.remainingMs <= 0;
+        const baseRemaining = restarting ? step.timerSec! * 1000 : existing.remainingMs;
         return prev.map((t) =>
           t.key === key
             ? {
@@ -142,10 +207,13 @@ export function useTimers() {
                 stepTitle: step.title,
                 stepIndex,
                 durationSec: step.timerSec!,
+                maxDurationSec: maxSec,
+                phase: restarting ? 'min' : (existing.phase ?? 'min'),
+                minReached: restarting ? false : existing.minReached,
                 remainingMs: baseRemaining,
                 endTimeMs: now + baseRemaining,
                 status: 'running' as const,
-                silenced: false,
+                silenced: restarting ? false : existing.silenced,
                 finishedAtMs: undefined,
               }
             : t,
@@ -162,6 +230,9 @@ export function useTimers() {
           stepIndex,
           stepTitle: step.title,
           durationSec: step.timerSec!,
+          maxDurationSec: maxSec,
+          phase: 'min' as const,
+          minReached: false,
           remainingMs: durationMs,
           endTimeMs: now + durationMs,
           status: 'running' as const,
@@ -182,6 +253,7 @@ export function useTimers() {
           remainingMs: remaining,
           endTimeMs: null,
           status: remaining <= 0 ? ('finished' as const) : ('paused' as const),
+          silenced: remaining <= 0 ? false : true,
         };
       }),
     );
@@ -200,7 +272,7 @@ export function useTimers() {
 
   const silenceAllFinished = useCallback(() => {
     setTimers((prev) =>
-      prev.map((t) => (t.status === 'finished' ? { ...t, silenced: true } : t)),
+      prev.map((t) => (t.status === 'finished' || t.minReached ? { ...t, silenced: true } : t)),
     );
   }, []);
 
@@ -228,7 +300,7 @@ export function useTimers() {
         .filter((t) => {
           const r = recipeMap.get(t.recipeId);
           if (!r) return false;
-          return r.steps.some((s) => s.id === t.stepId);
+          return r.steps.some((s) => s.id === t.stepId && s.timerEnabled !== false);
         })
         .map((t) => {
           const r = recipeMap.get(t.recipeId)!;

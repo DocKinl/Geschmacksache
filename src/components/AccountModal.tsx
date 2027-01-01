@@ -14,6 +14,7 @@ import { useAuth, type PublicDisplayMode } from '../context/AuthContext';
 interface AccountModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenOwnProfile?: (uid: string) => void;
 }
 
 const DISPLAY_MODE_OPTIONS: Array<{
@@ -38,7 +39,7 @@ const DISPLAY_MODE_OPTIONS: Array<{
   },
 ];
 
-export function AccountModal({ open, onClose }: AccountModalProps) {
+export function AccountModal({ open, onClose, onOpenOwnProfile }: AccountModalProps) {
   const {
     currentUser,
     isLoading,
@@ -55,6 +56,11 @@ export function AccountModal({ open, onClose }: AccountModalProps) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [displayMode, setDisplayMode] = useState<PublicDisplayMode>('alias');
   const [displayName, setDisplayName] = useState('');
+  const [profileEnabled, setProfileEnabled] = useState(false);
+  const [allowFollowers, setAllowFollowers] = useState(false);
+  const [bio, setBio] = useState('');
+  const [location, setLocation] = useState('');
+  const [specialty, setSpecialty] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [feedback, setFeedback] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
@@ -70,6 +76,11 @@ export function AccountModal({ open, onClose }: AccountModalProps) {
       setDisplayName(
         currentUser.displayMode === 'anonymous' ? '' : currentUser.publicDisplayName || '',
       );
+      setProfileEnabled(currentUser.profileEnabled);
+      setAllowFollowers(currentUser.profileEnabled && currentUser.allowFollowers);
+      setBio(currentUser.bio || '');
+      setLocation(currentUser.location || '');
+      setSpecialty(currentUser.specialty || '');
     }
   }, [open, tab, currentUser]);
 
@@ -125,7 +136,13 @@ export function AccountModal({ open, onClose }: AccountModalProps) {
     e.preventDefault();
     setFeedback(null);
     try {
-      const result = await updatePublicProfile(displayName.trim(), displayMode);
+      const result = await updatePublicProfile(displayName.trim(), displayMode, {
+        profileEnabled,
+        allowFollowers: profileEnabled ? allowFollowers : false,
+        bio: bio.trim(),
+        location: location.trim(),
+        specialty: specialty.trim(),
+      });
       if (result.message) {
         setFeedback({ kind: result.ok ? 'info' : 'error', text: result.message });
       }
@@ -280,13 +297,131 @@ export function AccountModal({ open, onClose }: AccountModalProps) {
                   </label>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={isLoading || !currentUser.emailVerified}
-                  className="w-full min-h-[46px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
-                >
-                  Anzeigename speichern
-                </button>
+                {/* Opt-in Public Profile Page & Follower Privacy Controls */}
+                <div className="pt-4 mt-4 border-t border-[#E2DDD3] space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#1F1B16]">
+                      Öffentliche Profilseite &amp; Follower
+                    </h3>
+                    <p className="text-xs text-[#5C554C] mt-0.5">
+                      Standardmäßig ausgeschaltet. Du entscheidest selbst, ob andere dein Profil
+                      sehen und dir folgen dürfen.
+                    </p>
+                  </div>
+
+                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-white border border-[#E2DDD3] cursor-pointer">
+                    <span className="min-w-0">
+                      <span className="text-sm font-semibold text-[#1F1B16] block">
+                        Profilseite einschalten
+                      </span>
+                      <span className="text-xs text-[#5C554C] block mt-0.5">
+                        Zeigt deine öffentlichen Rezepte auf einer eigenen Seite (ohne E-Mail).
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={profileEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setProfileEnabled(checked);
+                        if (!checked) setAllowFollowers(false);
+                      }}
+                      className="w-5 h-5 accent-[#2D5A3D] mt-0.5 shrink-0 cursor-pointer"
+                    />
+                  </label>
+
+                  <label
+                    className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl border ${
+                      profileEnabled
+                        ? 'bg-white border-[#E2DDD3] cursor-pointer'
+                        : 'bg-[#F5F2EC] border-[#E9E4DB] opacity-60 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="text-sm font-semibold text-[#1F1B16] block">
+                        Andere dürfen mir folgen
+                      </span>
+                      <span className="text-xs text-[#5C554C] block mt-0.5">
+                        Follower erhalten einen Hinweis, wenn du ein neues Rezept veröffentlichst.
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      disabled={!profileEnabled}
+                      checked={profileEnabled && allowFollowers}
+                      onChange={(e) => setAllowFollowers(e.target.checked)}
+                      className="w-5 h-5 accent-[#2D5A3D] mt-0.5 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                    />
+                  </label>
+
+                  {profileEnabled && (
+                    <div className="space-y-3 pt-1">
+                      <label className="block">
+                        <span className="text-xs font-medium text-[#5C554C] block mb-1">
+                          Kurzbeschreibung (optional)
+                        </span>
+                        <textarea
+                          rows={2}
+                          maxLength={300}
+                          value={bio}
+                          onChange={(e) => setBio(e.target.value)}
+                          placeholder="Was kochst oder backst du besonders gern?"
+                          className="w-full p-3 rounded-xl bg-white border border-[#D4CEC3] text-sm text-[#1F1B16] resize-y"
+                        />
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="text-xs font-medium text-[#5C554C] block mb-1">
+                            Spezialität (optional)
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={specialty}
+                            onChange={(e) => setSpecialty(e.target.value)}
+                            placeholder="z. B. Sauerteig & Pasta"
+                            className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#D4CEC3] text-sm text-[#1F1B16]"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-xs font-medium text-[#5C554C] block mb-1">
+                            Ort / Region (optional)
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={location}
+                            onChange={(e) => setLocation(e.target.value)}
+                            placeholder="z. B. München"
+                            className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#D4CEC3] text-sm text-[#1F1B16]"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={isLoading || !currentUser.emailVerified}
+                    className="w-full min-h-[46px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Profil &amp; Einstellungen speichern
+                  </button>
+                  {onOpenOwnProfile && currentUser.emailVerified && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenOwnProfile(currentUser.id);
+                      }}
+                      className="w-full min-h-[42px] px-5 rounded-xl bg-[#FAF8F5] border border-[#E2DDD3] hover:bg-[#F1EDE6] text-sm font-semibold text-[#1F1B16] cursor-pointer transition-colors"
+                    >
+                      Meine Profilseite ansehen
+                    </button>
+                  )}
+                </div>
               </form>
 
               <div className="pt-4 border-t border-[#E2DDD3] space-y-2.5">

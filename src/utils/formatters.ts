@@ -1,5 +1,16 @@
-import { Recipe, Ingredient, RecipeStep, StepEquipmentVariant, EquipmentKey } from '../types/recipe';
+import {
+  CookingMethod,
+  EquipmentKey,
+  Ingredient,
+  Recipe,
+  RecipeCourse,
+  RecipeSourceType,
+  RecipeStep,
+  StepEquipmentVariant,
+  StepTimeType,
+} from '../types/recipe';
 import { VALID_EQUIPMENT_KEYS } from './preferences';
+import { deriveEquipmentFromSteps, deriveIngredientsFromSteps } from './recipeHelpers';
 
 function parseEquipmentVariants(raw: unknown): StepEquipmentVariant[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -50,6 +61,46 @@ export function getTotalTimerSeconds(recipe: Recipe): number {
     }
     return sum;
   }, 0);
+}
+
+/**
+ * True when a step has a positive duration and its interactive timer has not been disabled.
+ */
+export function stepHasTimer(step: Pick<RecipeStep, 'timerSec' | 'timerEnabled'>): boolean {
+  return Boolean(step.timerSec && step.timerSec > 0 && step.timerEnabled !== false);
+}
+
+/**
+ * Formats an exact or approximate duration range in readable German (e.g. "30–40 Min." or "1 Std. – 1 Std. 15 Min.").
+ */
+export function formatDurationRange(minSec: number | null, maxSec?: number | null): string {
+  if (!minSec || minSec <= 0) return 'Ohne Zeit';
+  if (maxSec && maxSec > minSec) {
+    // Compact same-unit format for minutes (e.g. "30–40 Min.")
+    if (
+      minSec < 3600 &&
+      maxSec < 3600 &&
+      minSec % 60 === 0 &&
+      maxSec % 60 === 0
+    ) {
+      return `${minSec / 60}–${maxSec / 60} Min.`;
+    }
+    // Compact same-unit format for whole hours (e.g. "2–3 Std.")
+    if (minSec % 3600 === 0 && maxSec % 3600 === 0) {
+      return `${minSec / 3600}–${maxSec / 3600} Std.`;
+    }
+    return `${formatTotalDuration(minSec)} – ${formatTotalDuration(maxSec)}`;
+  }
+  return formatTotalDuration(minSec);
+}
+
+/**
+ * Formats a step's duration (exact or range) cleanly in German.
+ */
+export function formatStepDuration(
+  step: Pick<RecipeStep, 'timerSec' | 'timerMaxSec'>,
+): string {
+  return formatDurationRange(step.timerSec, step.timerMaxSec);
 }
 
 /**
@@ -202,39 +253,34 @@ export function parseAndValidateRecipesJson(raw: string): ValidationResult {
     if (typeof item.prepMode !== 'string') {
       item.prepMode = 'Von Hand';
     }
-    if (!Array.isArray(item.ingredients) || item.ingredients.length === 0) {
-      return {
-        valid: false,
-        error: `${label} ("${item.title}"): "ingredients" muss eine nicht-leere Liste sein.`,
-      };
-    }
-
     const ingredients: Ingredient[] = [];
-    for (let j = 0; j < item.ingredients.length; j++) {
-      const ing = item.ingredients[j] as Record<string, unknown>;
-      if (!ing || typeof ing !== 'object') {
-        return { valid: false, error: `${label} – Zutat #${j + 1}: Ungültiges Objekt.` };
-      }
-      if (typeof ing.name !== 'string' || !ing.name.trim()) {
-        return { valid: false, error: `${label} – Zutat #${j + 1}: "name" fehlt.` };
-      }
-      if (typeof ing.amount !== 'number' || !Number.isFinite(ing.amount) || ing.amount < 0) {
-        return {
-          valid: false,
-          error: `${label} – Zutat "${ing.name}": "amount" muss eine Zahl ≥ 0 sein (0 für "n.B.").`,
+    if (Array.isArray(item.ingredients)) {
+      for (let j = 0; j < item.ingredients.length; j++) {
+        const ing = item.ingredients[j] as Record<string, unknown>;
+        if (!ing || typeof ing !== 'object') {
+          return { valid: false, error: `${label} – Zutat #${j + 1}: Ungültiges Objekt.` };
+        }
+        if (typeof ing.name !== 'string' || !ing.name.trim()) {
+          return { valid: false, error: `${label} – Zutat #${j + 1}: "name" fehlt.` };
+        }
+        if (typeof ing.amount !== 'number' || !Number.isFinite(ing.amount) || ing.amount < 0) {
+          return {
+            valid: false,
+            error: `${label} – Zutat "${ing.name}": "amount" muss eine Zahl ≥ 0 sein (0 für "n.B.").`,
+          };
+        }
+        if (typeof ing.unit !== 'string') {
+          return { valid: false, error: `${label} – Zutat "${ing.name}": "unit" muss ein Text sein.` };
+        }
+        const cleanIng: Ingredient = {
+          name: ing.name.trim(),
+          amount: ing.amount,
+          unit: ing.unit.trim(),
         };
+        if (typeof ing.note === 'string' && ing.note.trim()) cleanIng.note = ing.note.trim();
+        if (typeof ing.optional === 'boolean') cleanIng.optional = ing.optional;
+        ingredients.push(cleanIng);
       }
-      if (typeof ing.unit !== 'string') {
-        return { valid: false, error: `${label} – Zutat "${ing.name}": "unit" muss ein Text sein.` };
-      }
-      const cleanIng: Ingredient = {
-        name: ing.name.trim(),
-        amount: ing.amount,
-        unit: ing.unit.trim(),
-      };
-      if (typeof ing.note === 'string' && ing.note.trim()) cleanIng.note = ing.note.trim();
-      if (typeof ing.optional === 'boolean') cleanIng.optional = ing.optional;
-      ingredients.push(cleanIng);
     }
 
     if (!Array.isArray(item.steps) || item.steps.length === 0) {
@@ -285,8 +331,59 @@ export function parseAndValidateRecipesJson(raw: string): ValidationResult {
         text: st.text.trim(),
         timerSec,
       };
+      if (
+        timerSec &&
+        typeof st.timerMaxSec === 'number' &&
+        Number.isFinite(st.timerMaxSec) &&
+        Math.round(st.timerMaxSec) > timerSec
+      ) {
+        cleanStep.timerMaxSec = Math.round(st.timerMaxSec);
+      }
+      if (typeof st.timerEnabled === 'boolean') {
+        cleanStep.timerEnabled = st.timerEnabled;
+      }
+      if (st.timeType === 'active' || st.timeType === 'cook' || st.timeType === 'rest') {
+        cleanStep.timeType = st.timeType as StepTimeType;
+      }
+      if (typeof st.timerPerRepeat === 'boolean') {
+        cleanStep.timerPerRepeat = st.timerPerRepeat;
+      }
       if (typeof st.repeat === 'number' && Number.isFinite(st.repeat) && st.repeat > 1) {
         cleanStep.repeat = Math.round(st.repeat);
+      }
+      if (Array.isArray(st.ingredients)) {
+        const stepIngs: Ingredient[] = [];
+        for (const rawIng of st.ingredients) {
+          if (!rawIng || typeof rawIng !== 'object') continue;
+          const ingObj = rawIng as Record<string, unknown>;
+          if (typeof ingObj.name !== 'string' || !ingObj.name.trim()) continue;
+          const amt =
+            typeof ingObj.amount === 'number' && Number.isFinite(ingObj.amount) && ingObj.amount >= 0
+              ? ingObj.amount
+              : 0;
+          const cleanStepIng: Ingredient = {
+            name: ingObj.name.trim(),
+            amount: amt,
+            unit: typeof ingObj.unit === 'string' ? ingObj.unit.trim() : '',
+          };
+          if (typeof ingObj.note === 'string' && ingObj.note.trim()) {
+            cleanStepIng.note = ingObj.note.trim();
+          }
+          if (typeof ingObj.optional === 'boolean') cleanStepIng.optional = ingObj.optional;
+          stepIngs.push(cleanStepIng);
+        }
+        if (stepIngs.length > 0) cleanStep.ingredients = stepIngs;
+      }
+      if (Array.isArray(st.equipment)) {
+        const stepEq = Array.from(
+          new Set(
+            st.equipment
+              .filter((eq): eq is string => typeof eq === 'string')
+              .map((eq) => eq.trim())
+              .filter(Boolean),
+          ),
+        );
+        if (stepEq.length > 0) cleanStep.equipment = stepEq;
       }
       if (typeof st.imageUrl === 'string' && st.imageUrl.trim()) {
         cleanStep.imageUrl = st.imageUrl.trim();
@@ -311,6 +408,15 @@ export function parseAndValidateRecipesJson(raw: string): ValidationResult {
       steps.push(cleanStep);
     }
 
+    const derivedIngs = deriveIngredientsFromSteps(steps);
+    const finalIngredients = derivedIngs.length > 0 ? derivedIngs : ingredients;
+    if (finalIngredients.length === 0) {
+      return {
+        valid: false,
+        error: `${label} ("${item.title}"): Mindestens eine Zutat (in den Schritten oder als Liste) wird benötigt.`,
+      };
+    }
+
     const recipe: Recipe = {
       id: (item.id as string).trim(),
       title: (item.title as string).trim(),
@@ -318,9 +424,37 @@ export function parseAndValidateRecipesJson(raw: string): ValidationResult {
       baseServings: item.baseServings as number,
       servingsLabel: (item.servingsLabel as string).trim(),
       prepMode: typeof item.prepMode === 'string' && item.prepMode.trim() ? item.prepMode.trim() : 'Von Hand',
-      ingredients,
+      ingredients: finalIngredients,
       steps,
     };
+    const validCourses = new Set<RecipeCourse>([
+      'starter',
+      'main',
+      'side',
+      'dessert',
+      'bakery',
+      'sauce',
+      'breakfast',
+      'snack',
+      'drink',
+    ]);
+    if (typeof item.course === 'string' && validCourses.has(item.course as RecipeCourse)) {
+      recipe.course = item.course as RecipeCourse;
+    }
+    const validMethods = new Set<CookingMethod>(['cooking', 'baking', 'no-cook']);
+    if (Array.isArray(item.cookingMethods)) {
+      const cleanMethods = Array.from(
+        new Set(item.cookingMethods.filter((m): m is CookingMethod => validMethods.has(m as CookingMethod))),
+      );
+      if (cleanMethods.length > 0) recipe.cookingMethods = cleanMethods;
+    }
+    if (
+      item.sourceType === 'official' ||
+      item.sourceType === 'community' ||
+      item.sourceType === 'restaurant'
+    ) {
+      recipe.sourceType = item.sourceType as RecipeSourceType;
+    }
     if (Array.isArray(item.keywords)) {
       const cleanKeywords = Array.from(
         new Set(
@@ -334,7 +468,10 @@ export function parseAndValidateRecipesJson(raw: string): ValidationResult {
         recipe.keywords = cleanKeywords;
       }
     }
-    if (Array.isArray(item.equipment)) {
+    const derivedEq = deriveEquipmentFromSteps(steps);
+    if (derivedEq.length > 0) {
+      recipe.equipment = derivedEq;
+    } else if (Array.isArray(item.equipment)) {
       const cleanEquipment = Array.from(
         new Set(
           item.equipment

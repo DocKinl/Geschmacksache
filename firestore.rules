@@ -54,6 +54,14 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isValidOptionalHttpsUrl(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is string
+        && data[field].size() <= maxLen
+        && data[field].matches('^https://.+')
+      );
+    }
+
     function isValidOptionalBool(data, field) {
       return !(field in data) || data[field] is bool;
     }
@@ -71,11 +79,59 @@ service cloud.firestore {
     // ---------------------------------------------------------
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'displayMode', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'displayMode', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'displayMode',
+          'profileEnabled',
+          'allowFollowers',
+          'bio',
+          'location',
+          'specialty',
+          'updatedAt'
+        ])
         && data.uid is string && data.uid == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
         && data.displayMode in ['alias', 'real-name', 'anonymous']
+        && isValidOptionalBool(data, 'profileEnabled')
+        && isValidOptionalBool(data, 'allowFollowers')
+        && (!('allowFollowers' in data) || data.allowFollowers == false || (('profileEnabled' in data) && data.profileEnabled == true))
+        && isValidOptionalString(data, 'bio', 300)
+        && isValidOptionalString(data, 'location', 60)
+        && isValidOptionalString(data, 'specialty', 60)
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserCooked(data, recipeId) {
+      return data.keys().hasAll(['recipeId', 'count', 'cookedAt'])
+        && data.keys().hasOnly(['recipeId', 'count', 'cookedAt'])
+        && isValidId(data.recipeId) && data.recipeId == recipeId
+        && data.count is number && data.count >= 1 && data.count <= 1000 && data.count == int(data.count)
+        && data.cookedAt is timestamp;
+    }
+
+    function isValidRecipeCooked(data, recipeId, userId) {
+      return data.keys().hasAll(['recipeId', 'userId', 'cookedAt'])
+        && data.keys().hasOnly(['recipeId', 'userId', 'cookedAt'])
+        && isValidId(data.recipeId) && data.recipeId == recipeId
+        && isValidId(data.userId) && data.userId == userId
+        && data.cookedAt is timestamp;
+    }
+
+    function isValidFollowingEntry(data, targetUid) {
+      return data.keys().hasAll(['targetUid', 'createdAt'])
+        && data.keys().hasOnly(['targetUid', 'createdAt'])
+        && isValidId(data.targetUid) && data.targetUid == targetUid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFollowerEdge(data, targetUid, followerUid) {
+      return data.keys().hasAll(['targetUid', 'followerUid', 'createdAt'])
+        && data.keys().hasOnly(['targetUid', 'followerUid', 'createdAt'])
+        && isValidId(data.targetUid) && data.targetUid == targetUid
+        && isValidId(data.followerUid) && data.followerUid == followerUid
+        && targetUid != followerUid
+        && data.createdAt is timestamp;
     }
 
     function isValidUserPrivateSettings(data, userId) {
@@ -104,6 +160,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidUserNote(data, noteId, recipeId) {
+      return data.keys().hasAll(['id', 'recipeId', 'text', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'recipeId', 'text', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == noteId
+        && isValidId(data.recipeId) && data.recipeId == recipeId
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOptionalRatingValue(data, field) {
+      return !(field in data) || (
+        data[field] is number
+        && data[field] >= 0
+        && data[field] <= 10
+        && data[field] == int(data[field])
+      );
+    }
+
+    function isValidRecipeRating(data, recipeId, userId) {
+      return data.keys().hasAll(['recipeId', 'userId', 'updatedAt'])
+        && data.keys().hasOnly(['recipeId', 'userId', 'difficulty', 'result', 'updatedAt'])
+        && isValidId(data.recipeId) && data.recipeId == recipeId
+        && isValidId(data.userId) && data.userId == userId
+        && isValidOptionalRatingValue(data, 'difficulty')
+        && isValidOptionalRatingValue(data, 'result')
+        && (('difficulty' in data) || ('result' in data))
+        && data.updatedAt is timestamp;
+    }
+
     function isValidRecipe(data, recipeId) {
       return data.keys().hasAll([
           'id',
@@ -130,6 +216,8 @@ service cloud.firestore {
           'servingsLabel',
           'prepMode',
           'visibility',
+          'course',
+          'cookingMethods',
           'keywords',
           'equipment',
           'ingredients',
@@ -137,6 +225,12 @@ service cloud.firestore {
           'imageUrl',
           'imageIsAiGenerated',
           'basedOnRecipeId',
+          'adaptiveConfig',
+          'sourceType',
+          'restaurantName',
+          'restaurantLocation',
+          'restaurantWebsite',
+          'youtubeUrl',
           'createdAt',
           'updatedAt'
         ])
@@ -149,15 +243,27 @@ service cloud.firestore {
         && data.servingsLabel is string && data.servingsLabel.size() >= 1 && data.servingsLabel.size() <= 40
         && data.prepMode is string && data.prepMode.size() >= 1 && data.prepMode.size() <= 60
         && data.visibility in ['private', 'pending', 'public']
+        && (!('course' in data) || data.course in ['starter', 'main', 'side', 'dessert', 'bakery', 'sauce', 'breakfast', 'snack', 'drink'])
+        && (!('cookingMethods' in data) || (
+          data.cookingMethods is list
+          && data.cookingMethods.size() <= 3
+          && data.cookingMethods.hasOnly(['cooking', 'baking', 'no-cook'])
+        ))
         && isValidOptionalStringList(data, 'keywords', 15)
         && isValidOptionalStringList(data, 'equipment', 30)
         && data.ingredients is list && data.ingredients.size() >= 1 && data.ingredients.size() <= 60
         && data.ingredients[0] is map
         && data.steps is list && data.steps.size() >= 1 && data.steps.size() <= 40
         && data.steps[0] is map
-        && isValidOptionalString(data, 'imageUrl', 500)
+        && isValidOptionalHttpsUrl(data, 'imageUrl', 500)
         && isValidOptionalBool(data, 'imageIsAiGenerated')
         && (!('basedOnRecipeId' in data) || isValidId(data.basedOnRecipeId))
+        && (!('adaptiveConfig' in data) || data.adaptiveConfig is map)
+        && (!('sourceType' in data) || data.sourceType in ['official', 'community', 'restaurant'])
+        && isValidOptionalString(data, 'restaurantName', 100)
+        && isValidOptionalString(data, 'restaurantLocation', 100)
+        && isValidOptionalHttpsUrl(data, 'restaurantWebsite', 300)
+        && isValidOptionalHttpsUrl(data, 'youtubeUrl', 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -206,11 +312,12 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // /publicProfiles/{userId} – Zero PII (Alias / Real Name / Anonymous)
+    // /publicProfiles/{userId} – Zero PII (Opt-in Public Profile & Followers)
     // ---------------------------------------------------------
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId);
-      allow list: if false;
+      allow list: if existing().profileEnabled == true
+        || (isSignedIn() && (existing().uid == request.auth.uid || isAdmin()));
 
       allow create: if isVerified()
         && isOwner(userId)
@@ -224,9 +331,59 @@ service cloud.firestore {
         && isValidPublicProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'displayMode', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'displayMode',
+          'profileEnabled',
+          'allowFollowers',
+          'bio',
+          'location',
+          'specialty',
+          'updatedAt'
+        ]);
 
       allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Opt-in Followers Subcollection (enforces profileEnabled == true && allowFollowers == true)
+      match /followers/{followerUid} {
+        allow get: if isValidId(userId)
+          && isValidId(followerUid)
+          && (
+            isOwner(followerUid)
+            || isOwner(userId)
+            || (
+              exists(/databases/$(database)/documents/publicProfiles/$(userId))
+              && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.profileEnabled == true
+            )
+          );
+
+        allow list: if isValidId(userId)
+          && (
+            isOwner(userId)
+            || (
+              exists(/databases/$(database)/documents/publicProfiles/$(userId))
+              && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.profileEnabled == true
+            )
+          );
+
+        allow create: if isVerified()
+          && isOwner(followerUid)
+          && isValidId(userId)
+          && isValidId(followerUid)
+          && userId != followerUid
+          && isValidFollowerEdge(incoming(), userId, followerUid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/publicProfiles/$(userId))
+          && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.profileEnabled == true
+          && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.allowFollowers == true;
+
+        allow update: if false;
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(followerUid)
+          && (isOwner(followerUid) || isOwner(userId) || isAdmin());
+      }
     }
 
     // ---------------------------------------------------------
@@ -272,6 +429,115 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isVerified() && isValidId(userId) && isValidId(recipeId) && isOwner(userId);
       }
+
+      // Private Watchlist (Merkliste) – strictly owner-only
+      match /watchlist/{recipeId} {
+        allow get: if isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidUserFavorite(incoming(), recipeId)
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+      }
+
+      // Private Cookbook (Mein Kochbuch) – strictly owner-only
+      match /cookbook/{recipeId} {
+        allow get: if isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidUserFavorite(incoming(), recipeId)
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+      }
+
+      // Private Cooked History ("Schon gekocht") – strictly owner-only
+      match /cooked/{recipeId} {
+        allow get: if isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidUserCooked(incoming(), recipeId)
+          && incoming().cookedAt == request.time;
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidUserCooked(incoming(), recipeId)
+          && incoming().recipeId == existing().recipeId
+          && incoming().cookedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'cookedAt']);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+      }
+
+      // Private Following List ("Folge ich") – strictly owner-only
+      match /following/{targetUid} {
+        allow get: if isValidId(userId) && isValidId(targetUid) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(targetUid)
+          && userId != targetUid
+          && isValidFollowingEntry(incoming(), targetUid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/publicProfiles/$(targetUid))
+          && get(/databases/$(database)/documents/publicProfiles/$(targetUid)).data.profileEnabled == true
+          && get(/databases/$(database)/documents/publicProfiles/$(targetUid)).data.allowFollowers == true;
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(targetUid) && isOwner(userId);
+      }
+
+      // Private Account-Bound Notes & Comments per Recipe – strictly owner-only
+      match /notes/{recipeId}/entries/{noteId} {
+        allow get: if isValidId(userId) && isValidId(recipeId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isValidId(userId) && isValidId(recipeId) && isOwner(userId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidId(noteId)
+          && isValidUserNote(incoming(), noteId, recipeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidId(noteId)
+          && isValidUserNote(incoming(), noteId, recipeId)
+          && incoming().id == existing().id
+          && incoming().recipeId == existing().recipeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(recipeId)
+          && isValidId(noteId)
+          && isOwner(userId);
+      }
     }
 
     // ---------------------------------------------------------
@@ -290,6 +556,8 @@ service cloud.firestore {
         && isValidId(recipeId)
         && isValidRecipe(incoming(), recipeId)
         && incoming().ownerId == request.auth.uid
+        && (incoming().visibility in ['private', 'pending'] || isAdmin())
+        && (!('sourceType' in incoming()) || incoming().sourceType == 'community' || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -301,9 +569,20 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Owner edits own recipe
+          // Action 1: Owner edits own recipe (cannot self-promote to public or claim official/restaurant)
           (
             existing().ownerId == request.auth.uid
+            && (
+              incoming().visibility in ['private', 'pending']
+              || incoming().visibility == existing().visibility
+              || isAdmin()
+            )
+            && (
+              !('sourceType' in incoming())
+              || incoming().sourceType == 'community'
+              || ('sourceType' in existing() && incoming().sourceType == existing().sourceType)
+              || isAdmin()
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'authorDisplayName',
               'title',
@@ -312,6 +591,8 @@ service cloud.firestore {
               'servingsLabel',
               'prepMode',
               'visibility',
+              'course',
+              'cookingMethods',
               'keywords',
               'equipment',
               'ingredients',
@@ -319,10 +600,16 @@ service cloud.firestore {
               'imageUrl',
               'imageIsAiGenerated',
               'basedOnRecipeId',
+              'adaptiveConfig',
+              'sourceType',
+              'restaurantName',
+              'restaurantLocation',
+              'restaurantWebsite',
+              'youtubeUrl',
               'updatedAt'
             ])
           )
-          // Action 2: Admin moderates visibility or content
+          // Action 2: Admin moderates visibility, origin category, or content
           || (
             isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -333,6 +620,8 @@ service cloud.firestore {
               'servingsLabel',
               'prepMode',
               'visibility',
+              'course',
+              'cookingMethods',
               'keywords',
               'equipment',
               'ingredients',
@@ -340,6 +629,12 @@ service cloud.firestore {
               'imageUrl',
               'imageIsAiGenerated',
               'basedOnRecipeId',
+              'adaptiveConfig',
+              'sourceType',
+              'restaurantName',
+              'restaurantLocation',
+              'restaurantWebsite',
+              'youtubeUrl',
               'updatedAt'
             ])
           )
@@ -412,6 +707,72 @@ service cloud.firestore {
           && isValidId(recipeId)
           && isValidId(changeId)
           && (existing().authorId == request.auth.uid || isAdmin());
+      }
+
+      // Dual 0–10 Kochlöffel Ratings (Schwierigkeit & Endergebnis) – Zero PII
+      match /ratings/{userId} {
+        allow get: if isValidId(recipeId) && isValidId(userId);
+        allow list: if isValidId(recipeId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(recipeId)
+          && isValidId(userId)
+          && isValidRecipeRating(incoming(), recipeId, userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/recipes/$(recipeId))
+          && (
+            get(/databases/$(database)/documents/recipes/$(recipeId)).data.visibility == 'public'
+            || get(/databases/$(database)/documents/recipes/$(recipeId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(recipeId)
+          && isValidId(userId)
+          && isValidRecipeRating(incoming(), recipeId, userId)
+          && incoming().recipeId == existing().recipeId
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['difficulty', 'result', 'updatedAt']);
+
+        allow delete: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(userId)
+          && (isOwner(userId) || isAdmin());
+      }
+
+      // Anonymous "Schon gekocht" markers for community cooked count – Zero PII
+      match /cooked/{userId} {
+        allow get: if isValidId(recipeId) && isValidId(userId);
+        allow list: if isValidId(recipeId);
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(recipeId)
+          && isValidId(userId)
+          && isValidRecipeCooked(incoming(), recipeId, userId)
+          && incoming().cookedAt == request.time
+          && exists(/databases/$(database)/documents/recipes/$(recipeId))
+          && (
+            get(/databases/$(database)/documents/recipes/$(recipeId)).data.visibility == 'public'
+            || get(/databases/$(database)/documents/recipes/$(recipeId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(recipeId)
+          && isValidId(userId)
+          && isValidRecipeCooked(incoming(), recipeId, userId)
+          && incoming().recipeId == existing().recipeId
+          && incoming().userId == existing().userId
+          && incoming().cookedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['cookedAt']);
+
+        allow delete: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(userId)
+          && (isOwner(userId) || isAdmin());
       }
     }
   }

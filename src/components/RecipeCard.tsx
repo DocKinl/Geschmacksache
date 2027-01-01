@@ -2,13 +2,22 @@ import { useState, useEffect } from 'react';
 import { ChefHat, Timer as TimerIcon, ArrowRight, Eye, Heart, Star } from 'lucide-react';
 import { ActiveTimer, Recipe, RecipeStats } from '../types/recipe';
 import { getRecipeCoverImage, isRecipeImageAiGenerated } from '../data/starterRecipes';
-import { formatTotalDuration, getAverageRating, getTotalTimerSeconds } from '../utils/formatters';
+import { getAverageRating } from '../utils/formatters';
+import {
+  COOKING_METHOD_META,
+  COURSE_META,
+  SOURCE_TYPE_META,
+  formatCompactDurationRange,
+  getEffectiveSourceType,
+  getRecipeTimeBreakdown,
+} from '../utils/recipeHelpers';
 
 interface RecipeCardProps {
   recipe: Recipe;
   stats: RecipeStats;
   activeTimers: ActiveTimer[];
   isCustomized?: boolean;
+  matchSummary?: string;
   onOpen: () => void;
   onToggleLike: () => void;
 }
@@ -18,15 +27,41 @@ export function RecipeCard({
   stats,
   activeTimers,
   isCustomized = false,
+  matchSummary,
   onOpen,
   onToggleLike,
 }: RecipeCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const coverImage = getRecipeCoverImage(recipe);
   const isAiImage = isRecipeImageAiGenerated(recipe);
-  const totalSec = getTotalTimerSeconds(recipe);
-  const hasFinishedTimer = activeTimers.some((t) => t.status === 'finished');
+  const times = getRecipeTimeBreakdown(recipe);
+  const sourceType = getEffectiveSourceType(recipe);
+  const hasFinishedTimer = activeTimers.some(
+    (t) => t.status === 'finished' || (t.phase === 'max' && t.minReached && !t.silenced),
+  );
   const ratingInfo = getAverageRating(stats.ratings);
+
+  const metaParts: string[] = [SOURCE_TYPE_META[sourceType].shortLabel];
+  if (recipe.course) {
+    metaParts.push(COURSE_META[recipe.course].label);
+  }
+  if (recipe.cookingMethods && recipe.cookingMethods.length > 0) {
+    metaParts.push(recipe.cookingMethods.map((m) => COOKING_METHOD_META[m].label).join(' & '));
+  }
+
+  const timeParts: string[] = [];
+  if (times.activeSec > 0) {
+    timeParts.push(`${formatCompactDurationRange(times.activeSec, times.activeMaxSec)} Arbeit`);
+  }
+  if (times.cookSec > 0) {
+    timeParts.push(`${formatCompactDurationRange(times.cookSec, times.cookMaxSec)} ${times.cookLabel}`);
+  }
+  if (times.restSec > 0) {
+    timeParts.push(`${formatCompactDurationRange(times.restSec, times.restMaxSec)} Ruhe`);
+  }
+  if (timeParts.length === 0) {
+    timeParts.push('Ohne Timer');
+  }
 
   useEffect(() => {
     setImgFailed(false);
@@ -65,17 +100,23 @@ export function RecipeCard({
 
         <div className="p-5 sm:p-6 pb-4 flex-1 flex flex-col">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#5C554C] mb-2">
-            <span>{recipe.prepMode}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{formatTotalDuration(totalSec)}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              {recipe.baseServings} {recipe.servingsLabel}
-            </span>
+            <span>{metaParts.join(' · ')}</span>
             {isCustomized && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="text-[#2D5A3D] font-semibold">Angepasst</span>
+              </>
+            )}
+            {recipe.visibility === 'private' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[#6B6257] font-semibold">Privat</span>
+              </>
+            )}
+            {recipe.visibility === 'pending' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[#B45309] font-semibold">Wartet auf Freigabe</span>
               </>
             )}
           </div>
@@ -90,9 +131,17 @@ export function RecipeCard({
             </p>
           )}
 
-          {recipe.keywords && recipe.keywords.length > 0 && (
-            <div className="mt-3 text-xs text-[#6B6257] truncate">
-              {recipe.keywords.join(' · ')}
+          <div className="mt-3 text-xs text-[#5C554C] tabular-nums">
+            {timeParts.join(' · ')}
+            <span aria-hidden="true"> · </span>
+            <span>
+              {recipe.baseServings} {recipe.servingsLabel}
+            </span>
+          </div>
+
+          {matchSummary && (
+            <div className="mt-2.5 text-xs font-medium text-[#2D5A3D] leading-relaxed">
+              {matchSummary}
             </div>
           )}
         </div>

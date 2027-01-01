@@ -30,13 +30,23 @@ export interface EquipmentSubstitution {
   fallbackItem: string;
 }
 
+export type StepTimeType = 'active' | 'cook' | 'rest';
+
 export interface RecipeStep {
   id: number;
   icon: string;
   title: string;
   text: string;
   timerSec: number | null;
+  /** Optional upper bound for approximate ranges (e.g. 30–40 min). */
+  timerMaxSec?: number | null;
+  /** Whether an interactive timer is enabled in the recipe (defaults to true when timerSec > 0). */
+  timerEnabled?: boolean;
+  timeType?: StepTimeType;
+  timerPerRepeat?: boolean;
   repeat?: number;
+  ingredients?: Ingredient[];
+  equipment?: string[];
   imageUrl?: string;
   imageIsAiGenerated?: boolean;
   parallelGroup?: string;
@@ -53,6 +63,7 @@ export interface ScheduleStepOverride {
   title?: string;
   text?: string;
   timerSec?: number | null;
+  timeType?: StepTimeType;
   icon?: string;
   omit?: boolean;
 }
@@ -92,6 +103,20 @@ export interface AdaptiveSelection {
   prepMethod?: PrepMethod;
 }
 
+export type RecipeVisibility = 'private' | 'pending' | 'public';
+export type RecipeSourceType = 'official' | 'community' | 'restaurant';
+export type RecipeCourse =
+  | 'starter'
+  | 'main'
+  | 'side'
+  | 'dessert'
+  | 'bakery'
+  | 'sauce'
+  | 'breakfast'
+  | 'snack'
+  | 'drink';
+export type CookingMethod = 'cooking' | 'baking' | 'no-cook';
+
 export interface Recipe {
   id: string;
   title: string;
@@ -99,6 +124,8 @@ export interface Recipe {
   baseServings: number;
   servingsLabel: string;
   prepMode: string;
+  course?: RecipeCourse;
+  cookingMethods?: CookingMethod[];
   keywords?: string[];
   equipment?: string[];
   ingredients: Ingredient[];
@@ -106,6 +133,18 @@ export interface Recipe {
   imageUrl?: string;
   imageIsAiGenerated?: boolean;
   adaptiveConfig?: AdaptiveConfig;
+  // Cloud & community metadata (optional for local/starter compatibility)
+  ownerId?: string;
+  authorDisplayName?: string;
+  visibility?: RecipeVisibility;
+  basedOnRecipeId?: string;
+  // Origin category & prepared optional fields for Restaurant recipes & YouTube videos
+  sourceType?: RecipeSourceType;
+  restaurantName?: string;
+  restaurantLocation?: string;
+  restaurantWebsite?: string;
+  youtubeUrl?: string;
+  createdAt?: string;
 }
 
 export interface RecipeComment {
@@ -123,6 +162,38 @@ export interface RecipeStats {
   myRating: number | null;
 }
 
+export interface RecipeDualRating {
+  difficulty: number | null; // 0..10 Kochlöffel
+  result: number | null; // 0..10 Kochlöffel
+  updatedAt?: string;
+}
+
+export interface RecipeRatingSummary {
+  difficultyAvg: number | null;
+  difficultyCount: number;
+  resultAvg: number | null;
+  resultCount: number;
+  myRating: RecipeDualRating | null;
+}
+
+export interface RecipeCookedSummary {
+  count: number;
+  cookedByMe: boolean;
+  myCookedCount: number;
+}
+
+export interface PublicProfileInfo {
+  uid: string;
+  displayName: string;
+  displayMode: 'alias' | 'real-name' | 'anonymous';
+  profileEnabled: boolean;
+  allowFollowers: boolean;
+  bio?: string;
+  location?: string;
+  specialty?: string;
+  followerCount?: number;
+}
+
 export type TimerStatus = 'running' | 'paused' | 'finished';
 
 export interface ActiveTimer {
@@ -133,8 +204,14 @@ export interface ActiveTimer {
   stepIndex: number; // 0-based index in recipe.steps for quick navigation
   stepTitle: string;
   durationSec: number;
+  /** Optional upper bound (seconds) for approximate range timers (e.g. 30–40 min). */
+  maxDurationSec?: number | null;
   remainingMs: number;
-  endTimeMs: number | null; // timestamp when timer finishes (only when status === 'running')
+  endTimeMs: number | null; // timestamp when current target (min or max) finishes (only when status === 'running')
+  /** 'min' = counting to minimum time; 'max' = passed minimum time, running to max time */
+  phase?: 'min' | 'max';
+  /** True once the minimum duration chime has fired for a range timer */
+  minReached?: boolean;
   status: TimerStatus;
   silenced?: boolean;
   finishedAtMs?: number;

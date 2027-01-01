@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Search,
   Plus,
@@ -8,14 +8,23 @@ import {
   Check,
   Menu,
   Heart,
+  Bookmark,
+  BookMarked,
   GitBranch,
 } from 'lucide-react';
 import {
   ActiveTimer,
   AdaptiveSelection,
+  CookingMethod,
+  PublicProfileInfo,
   Recipe,
   RecipeComment,
+  RecipeCookedSummary,
+  RecipeCourse,
+  RecipeRatingSummary,
+  RecipeSourceType,
   RecipeStats,
+  RecipeVisibility,
   UserPreferences,
 } from './types/recipe';
 import { STARTER_RECIPES, getRecipeCoverImage } from './data/starterRecipes';
@@ -33,12 +42,48 @@ import { AccountModal } from './components/AccountModal';
 import { RecipeAssistantModal } from './components/RecipeAssistantModal';
 import { PreferencesModal } from './components/PreferencesModal';
 import { AiDisclaimerModal } from './components/AiDisclaimerModal';
+import { LegalModal, type LegalTab } from './components/LegalModal';
+import { RecipeFinder } from './components/RecipeFinder';
+import { ProfileView } from './components/ProfileView';
+import { FollowingFeedView } from './components/FollowingFeedView';
 import { useAuth } from './context/AuthContext';
 import {
   fetchUserPreferencesFromCloud,
   saveUserPreferencesToCloud,
 } from './lib/userPreferencesCloud';
-import geschmackssacheLogo from './assets/images/geschmacksache_opt_spoon_leaf_1798207221609.jpg';
+import {
+  deleteRecipeFromCloud,
+  fetchRecipesFromCloud,
+  saveRecipeToCloud,
+  seedStarterRecipesToCloud,
+  setRecipeVisibilityInCloud,
+} from './lib/recipesCloud';
+import {
+  EMPTY_RATING_SUMMARY,
+  RatingRequiresCloudRecipeError,
+  addUserNote,
+  deleteUserNote,
+  fetchRecipeRatingSummary,
+  fetchUserCookbook,
+  fetchUserNotesForRecipe,
+  fetchUserWatchlist,
+  saveRecipeDualRating,
+  setCookbookItem,
+  setWatchlistItem,
+  updateUserNote,
+} from './lib/userCommunityCloud';
+import {
+  EMPTY_COOKED_SUMMARY,
+  fetchDiscoverableProfiles,
+  fetchFollowingIds,
+  fetchPublicProfile,
+  fetchRecipeCookedSummary,
+  fetchUserCookedIds,
+  followUser,
+  markRecipeAsCooked,
+  unfollowUser,
+} from './lib/socialCloud';
+import geschmackssacheLogo from './assets/images/geschmackssache_logo.jpg';
 import {
   applyAdaptiveSelection,
   getDefaultSelection,
@@ -51,10 +96,16 @@ import {
   savePreferences,
 } from './utils/preferences';
 import { parseAndValidateRecipesJson, slugifyTitle } from './utils/formatters';
+import {
+  COOKING_METHOD_META,
+  COURSE_META,
+  SOURCE_TYPE_META,
+  getEffectiveSourceType,
+  ingredientMatchesTerm,
+} from './utils/recipeHelpers';
 
 const RECIPES_STORAGE_KEY = 'geschmacksache_recipes_v1';
 const REPEATS_STORAGE_KEY = 'geschmacksache_repeats_v1';
-const COMMENTS_STORAGE_KEY = 'geschmacksache_comments_v1';
 const STATS_STORAGE_KEY = 'geschmacksache_stats_v1';
 const ADAPTIVE_STORAGE_KEY = 'geschmacksache_adaptive_v1';
 const PERSONAL_EDITS_STORAGE_KEY = 'geschmacksache_personal_edits_v1';
@@ -78,8 +129,37 @@ const EMPTY_STATS: RecipeStats = {
 
 type ViewState =
   | { name: 'list' }
+  | { name: 'finder' }
+  | { name: 'following' }
+  | { name: 'profile'; uid: string }
   | { name: 'detail'; recipeId: string }
   | { name: 'cook'; recipeId: string; stepIndex: number };
+
+function enrichWithStarterMetadata(loaded: Recipe[]): Recipe[] {
+  const starterById = new Map(STARTER_RECIPES.map((s) => [s.id, s]));
+  return loaded.map((recipe) => {
+    const starter = starterById.get(recipe.id);
+    if (!starter) return recipe;
+    const starterStepsById = new Map(starter.steps.map((s) => [s.id, s]));
+    return {
+      ...recipe,
+      sourceType: recipe.sourceType ?? starter.sourceType,
+      course: recipe.course ?? starter.course,
+      cookingMethods:
+        recipe.cookingMethods && recipe.cookingMethods.length > 0
+          ? recipe.cookingMethods
+          : starter.cookingMethods,
+      steps: recipe.steps.map((st) => {
+        const sStep = starterStepsById.get(st.id);
+        if (!sStep) return st;
+        return {
+          ...st,
+          timeType: st.timeType ?? sStep.timeType,
+        };
+      }),
+    };
+  });
+}
 
 function loadRecipes(): Recipe[] {
   try {
@@ -87,7 +167,7 @@ function loadRecipes(): Recipe[] {
     if (!raw) return STARTER_RECIPES;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed as Recipe[];
+      return enrichWithStarterMetadata(parsed as Recipe[]);
     }
     return STARTER_RECIPES;
   } catch {
@@ -98,17 +178,6 @@ function loadRecipes(): Recipe[] {
 function loadRepeats(): Record<string, number> {
   try {
     const raw = localStorage.getItem(REPEATS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function loadComments(): Record<string, RecipeComment[]> {
-  try {
-    const raw = localStorage.getItem(COMMENTS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -158,16 +227,37 @@ export default function App() {
   const [view, setView] = useState<ViewState>({ name: 'list' });
   const [listScope, setListScope] = useState<ListScope>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
+  const [selectedSource, setSelectedSource] = useState<RecipeSourceType | null>(null);
+  const [selectedCourse, setSelectedCourse] = useState<RecipeCourse | null>(null);
+  const [selectedMethod, setSelectedMethod] = useState<CookingMethod | null>(null);
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
 
   // Per-recipe selected servings, checked ingredients, repeats, comments, stats, and session adaptive choices
   const [servingsByRecipe, setServingsByRecipe] = useState<Record<string, number>>({});
   const [checkedByRecipe, setCheckedByRecipe] = useState<Record<string, number[]>>({});
   const [completedRepeats, setCompletedRepeats] = useState<Record<string, number>>(() => loadRepeats());
-  const [commentsByRecipe, setCommentsByRecipe] = useState<Record<string, RecipeComment[]>>(() =>
-    loadComments(),
-  );
+  const [commentsByRecipe, setCommentsByRecipe] = useState<Record<string, RecipeComment[]>>({});
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [watchlistIds, setWatchlistIds] = useState<string[]>([]);
+  const [cookbookIds, setCookbookIds] = useState<string[]>([]);
+  const [ratingSummaryByRecipe, setRatingSummaryByRecipe] = useState<
+    Record<string, RecipeRatingSummary>
+  >({});
+  const [ratingLoading, setRatingLoading] = useState(false);
+  const [ratingSaving, setRatingSaving] = useState(false);
+  const [cookedSummaryByRecipe, setCookedSummaryByRecipe] = useState<
+    Record<string, RecipeCookedSummary>
+  >({});
+  const [myCookedCounts, setMyCookedCounts] = useState<Record<string, number>>({});
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [viewedProfile, setViewedProfile] = useState<PublicProfileInfo | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [discoverProfiles, setDiscoverProfiles] = useState<PublicProfileInfo[]>([]);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [followBusyUid, setFollowBusyUid] = useState<string | null>(null);
+  const [feedSeenAtIso, setFeedSeenAtIso] = useState<string | null>(null);
+  const [previousFeedSeenAtIso, setPreviousFeedSeenAtIso] = useState<string | null>(null);
+  const deepLinkHandledRef = useRef(false);
   const [statsByRecipe, setStatsByRecipe] = useState<Record<string, RecipeStats>>(() =>
     loadStats(),
   );
@@ -182,13 +272,20 @@ export default function App() {
     loadRepoDirtyFlag(),
   );
 
-  // Global recipe management is unlocked by a verified admin Firebase account (no PIN needed)
+  // Verified accounts can submit recipes; verified admins can manage & publish all recipes
+  const canCreateRecipe = Boolean(currentUser?.emailVerified);
   const canManageRecipes = Boolean(currentUser?.emailVerified && currentUser.isAdmin);
+  const [cloudRecipeCount, setCloudRecipeCount] = useState<number | null>(null);
+  const [seedingCloud, setSeedingCloud] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMode, setAssistantMode] = useState<'configure' | 'start'>('configure');
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const [legalModal, setLegalModal] = useState<{ open: boolean; tab: LegalTab }>({
+    open: false,
+    tab: 'impressum',
+  });
 
   // Modals / Drawers
   const [ingredientsOpen, setIngredientsOpen] = useState(false);
@@ -230,14 +327,6 @@ export default function App() {
       // Ignore quota errors
     }
   }, [completedRepeats]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(COMMENTS_STORAGE_KEY, JSON.stringify(commentsByRecipe));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [commentsByRecipe]);
 
   useEffect(() => {
     try {
@@ -286,6 +375,65 @@ export default function App() {
     };
   }, [authReady, currentUser?.id, currentUser?.emailVerified]);
 
+  // Load private Merkliste, Mein Kochbuch, cooked history & Following list when signed in; clear on logout
+  useEffect(() => {
+    if (!authReady) return;
+    if (!currentUser?.id) {
+      setWatchlistIds([]);
+      setCookbookIds([]);
+      setCommentsByRecipe({});
+      setMyCookedCounts({});
+      setFollowingIds([]);
+      setFeedSeenAtIso(null);
+      return;
+    }
+    try {
+      const savedSeen = localStorage.getItem(`geschmacksache_feed_seen_${currentUser.id}`);
+      setFeedSeenAtIso(savedSeen);
+    } catch {
+      setFeedSeenAtIso(null);
+    }
+    let active = true;
+    Promise.all([
+      fetchUserWatchlist(currentUser.id).catch(() => [] as string[]),
+      fetchUserCookbook(currentUser.id).catch(() => [] as string[]),
+      fetchUserCookedIds(currentUser.id).catch(() => ({} as Record<string, number>)),
+      fetchFollowingIds(currentUser.id).catch(() => [] as string[]),
+    ]).then(([wl, cb, ck, fl]) => {
+      if (!active) return;
+      setWatchlistIds(wl);
+      setCookbookIds(cb);
+      setMyCookedCounts(ck);
+      setFollowingIds(fl);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authReady, currentUser?.id]);
+
+  // Handle shared recipe (?rezept=<id>) and profile (?profil=<uid>) deep-links on startup
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const sharedProfileUid = params.get('profil')?.trim();
+    if (sharedProfileUid) {
+      deepLinkHandledRef.current = true;
+      setView({ name: 'profile', uid: sharedProfileUid });
+      return;
+    }
+    if (recipes.length === 0) return;
+    const sharedId = params.get('rezept')?.trim();
+    if (!sharedId) {
+      deepLinkHandledRef.current = true;
+      return;
+    }
+    const found = recipes.find((r) => r.id === sharedId);
+    if (found) {
+      deepLinkHandledRef.current = true;
+      setView({ name: 'detail', recipeId: found.id });
+    }
+  }, [recipes]);
+
   useEffect(() => {
     try {
       if (hasUnpublishedRepoChanges) {
@@ -323,13 +471,31 @@ export default function App() {
     [showToast],
   );
 
-  // Load canonical recipes from public/data/recipes.json on startup,
-  // unless the creator has local unpublished edits waiting to be pushed to GitHub.
+  // Load recipes from Firestore once auth state is ready; keep local/starter fallback if empty or offline
   useEffect(() => {
-    if (!loadRepoDirtyFlag()) {
-      void reloadRecipesFromRepo(false);
-    }
-  }, [reloadRecipesFromRepo]);
+    if (!authReady) return;
+    let active = true;
+    fetchRecipesFromCloud(currentUser)
+      .then((res) => {
+        if (!active) return;
+        setCloudRecipeCount(res.cloudCount);
+        if (res.recipes.length > 0) {
+          setRecipes(res.recipes);
+        } else if (!loadRepoDirtyFlag()) {
+          void reloadRecipesFromRepo(false);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setCloudRecipeCount(null);
+        if (!loadRepoDirtyFlag()) {
+          void reloadRecipesFromRepo(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, currentUser, reloadRecipesFromRepo]);
 
   const {
     timers,
@@ -363,7 +529,7 @@ export default function App() {
   }, [effectiveRecipes, syncWithRecipes]);
 
   const activeRecipe = useMemo(() => {
-    if (view.name === 'list') return null;
+    if (view.name !== 'detail' && view.name !== 'cook') return null;
     return recipes.find((r) => r.id === view.recipeId) || null;
   }, [recipes, view]);
 
@@ -389,94 +555,250 @@ export default function App() {
   const effectiveActiveRecipe = activeAdaptive?.recipe ?? activePersonalBase;
 
   useEffect(() => {
-    if (view.name !== 'list' && !activeRecipe) {
+    if ((view.name === 'detail' || view.name === 'cook') && !activeRecipe) {
       setView({ name: 'list' });
     }
   }, [view.name, activeRecipe]);
+
+  // Load account-bound notes & public dual 0–10 Kochlöffel ratings when viewing a recipe detail
+  const detailRecipeId = view.name === 'detail' ? view.recipeId : null;
+  useEffect(() => {
+    if (!detailRecipeId || !authReady) return;
+    let active = true;
+
+    setRatingLoading(true);
+    fetchRecipeRatingSummary(detailRecipeId, currentUser?.id ?? null)
+      .then((summary) => {
+        if (active) {
+          setRatingSummaryByRecipe((prev) => ({ ...prev, [detailRecipeId]: summary }));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setRatingSummaryByRecipe((prev) => ({
+            ...prev,
+            [detailRecipeId]: prev[detailRecipeId] ?? EMPTY_RATING_SUMMARY,
+          }));
+        }
+      })
+      .finally(() => {
+        if (active) setRatingLoading(false);
+      });
+
+    fetchRecipeCookedSummary(detailRecipeId, currentUser?.id ?? null)
+      .then((summary) => {
+        if (active) {
+          setCookedSummaryByRecipe((prev) => ({ ...prev, [detailRecipeId]: summary }));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setCookedSummaryByRecipe((prev) => ({
+            ...prev,
+            [detailRecipeId]: prev[detailRecipeId] ?? EMPTY_COOKED_SUMMARY,
+          }));
+        }
+      });
+
+    if (currentUser?.id && currentUser.emailVerified) {
+      setNotesLoading(true);
+      fetchUserNotesForRecipe(currentUser.id, detailRecipeId)
+        .then((notes) => {
+          if (active) {
+            setCommentsByRecipe((prev) => ({ ...prev, [detailRecipeId]: notes }));
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setCommentsByRecipe((prev) => ({
+              ...prev,
+              [detailRecipeId]: prev[detailRecipeId] ?? [],
+            }));
+          }
+        })
+        .finally(() => {
+          if (active) setNotesLoading(false);
+        });
+    } else {
+      setNotesLoading(false);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [detailRecipeId, authReady, currentUser?.id, currentUser?.emailVerified]);
+
+  // Load opt-in public profile when entering profile view
+  const profileViewUid = view.name === 'profile' ? view.uid : null;
+  useEffect(() => {
+    if (!profileViewUid || !authReady) return;
+    let active = true;
+    setProfileLoading(true);
+    fetchPublicProfile(profileViewUid)
+      .then((prof) => {
+        if (active) setViewedProfile(prof);
+      })
+      .catch(() => {
+        if (active) setViewedProfile(null);
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profileViewUid, authReady]);
+
+  // Load opt-in discoverable profiles when opening Following feed
+  useEffect(() => {
+    if (view.name !== 'following' || !authReady) return;
+    let active = true;
+    setDiscoverLoading(true);
+    fetchDiscoverableProfiles()
+      .then((list) => {
+        if (active) setDiscoverProfiles(list);
+      })
+      .catch(() => {
+        if (active) setDiscoverProfiles([]);
+      })
+      .finally(() => {
+        if (active) setDiscoverLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [view.name, authReady]);
+
+  // Following feed recipes (sorted newest first) + unread badge count
+  const followingSet = useMemo(() => new Set(followingIds), [followingIds]);
+  const followingFeedRecipes = useMemo(() => {
+    if (followingIds.length === 0) return [];
+    return effectiveRecipes
+      .filter((r) => r.ownerId && followingSet.has(r.ownerId) && (!r.visibility || r.visibility === 'public'))
+      .sort((a, b) => {
+        const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+        const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+        return tb - ta;
+      });
+  }, [effectiveRecipes, followingIds.length, followingSet]);
+
+  const unreadFollowingCount = useMemo(() => {
+    if (!currentUser?.id || followingFeedRecipes.length === 0) return 0;
+    const seenMs = feedSeenAtIso ? Date.parse(feedSeenAtIso) : 0;
+    if (!seenMs) return followingFeedRecipes.length;
+    return followingFeedRecipes.filter((r) => r.createdAt && Date.parse(r.createdAt) > seenMs).length;
+  }, [currentUser?.id, followingFeedRecipes, feedSeenAtIso]);
 
   const getStats = useCallback(
     (recipeId: string): RecipeStats => statsByRecipe[recipeId] ?? EMPTY_STATS,
     [statsByRecipe],
   );
 
-  // Favorites count
+  // Favorites, Watchlist ("Merkliste"), and Cookbook ("Mein Kochbuch") counts
   const favoritesCount = useMemo(
     () => recipes.filter((r) => statsByRecipe[r.id]?.likedByMe).length,
     [recipes, statsByRecipe],
   );
+  const watchlistSet = useMemo(() => new Set(watchlistIds), [watchlistIds]);
+  const cookbookSet = useMemo(() => new Set(cookbookIds), [cookbookIds]);
+  const watchlistCount = useMemo(
+    () => recipes.filter((r) => watchlistSet.has(r.id)).length,
+    [recipes, watchlistSet],
+  );
+  const cookbookCount = useMemo(
+    () => recipes.filter((r) => cookbookSet.has(r.id)).length,
+    [recipes, cookbookSet],
+  );
 
-  // Collect all unique keywords across all effective recipes for the drawer filter
-  const allKeywords = useMemo(() => {
-    const map = new Map<string, string>();
+  // Live counts for main menu categories
+  const sourceCounts = useMemo<Record<RecipeSourceType, number>>(() => {
+    const counts: Record<RecipeSourceType, number> = {
+      official: 0,
+      community: 0,
+      restaurant: 0,
+    };
     effectiveRecipes.forEach((r) => {
-      (r.keywords ?? []).forEach((kw) => {
-        const trimmed = kw.trim();
-        if (!trimmed) return;
-        const lower = trimmed.toLowerCase();
-        if (!map.has(lower)) {
-          map.set(lower, trimmed);
-        }
-      });
+      counts[getEffectiveSourceType(r)] += 1;
     });
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'de'));
+    return counts;
   }, [effectiveRecipes]);
 
-  useEffect(() => {
-    const validLower = new Set(allKeywords.map((k) => k.toLowerCase()));
-    setSelectedKeywords((prev) => {
-      const next = prev.filter((k) => validLower.has(k.toLowerCase()));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [allKeywords]);
-
-  const toggleKeyword = (keyword: string) => {
-    setSelectedKeywords((prev) => {
-      const exists = prev.some((k) => k.toLowerCase() === keyword.toLowerCase());
-      if (exists) {
-        return prev.filter((k) => k.toLowerCase() !== keyword.toLowerCase());
+  const courseCounts = useMemo<Partial<Record<RecipeCourse, number>>>(() => {
+    const counts: Partial<Record<RecipeCourse, number>> = {};
+    effectiveRecipes.forEach((r) => {
+      if (r.course) {
+        counts[r.course] = (counts[r.course] ?? 0) + 1;
       }
-      return [...prev, keyword];
     });
-    if (view.name !== 'list') {
-      setView({ name: 'list' });
-    }
-  };
+    return counts;
+  }, [effectiveRecipes]);
+
+  const methodCounts = useMemo<Record<CookingMethod, number>>(() => {
+    const counts: Record<CookingMethod, number> = {
+      cooking: 0,
+      baking: 0,
+      'no-cook': 0,
+    };
+    effectiveRecipes.forEach((r) => {
+      (r.cookingMethods ?? []).forEach((m) => {
+        counts[m] += 1;
+      });
+    });
+    return counts;
+  }, [effectiveRecipes]);
 
   const resetAllFilters = () => {
-    setSelectedKeywords([]);
+    setSelectedSource(null);
+    setSelectedCourse(null);
+    setSelectedMethod(null);
     setListScope('all');
     setSearchQuery('');
   };
 
   const filteredRecipes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const selectedLower = selectedKeywords.map((k) => k.toLowerCase());
 
     return effectiveRecipes.filter((r) => {
-      // Scope filter (All vs Favorites)
       if (listScope === 'favorites' && !statsByRecipe[r.id]?.likedByMe) {
         return false;
       }
-
-      const recipeKeywordsLower = (r.keywords ?? []).map((k) => k.toLowerCase());
-
-      // Keyword filter (all selected keywords must match)
-      if (selectedLower.length > 0) {
-        const matchesAll = selectedLower.every((sel) => recipeKeywordsLower.includes(sel));
-        if (!matchesAll) return false;
+      if (listScope === 'watchlist' && !watchlistSet.has(r.id)) {
+        return false;
+      }
+      if (listScope === 'cookbook' && !cookbookSet.has(r.id)) {
+        return false;
+      }
+      if (selectedSource && getEffectiveSourceType(r) !== selectedSource) {
+        return false;
+      }
+      if (selectedCourse && r.course !== selectedCourse) {
+        return false;
+      }
+      if (selectedMethod && !(r.cookingMethods ?? []).includes(selectedMethod)) {
+        return false;
       }
 
-      // Text search
       if (!q) return true;
+      const recipeKeywordsLower = (r.keywords ?? []).map((k) => k.toLowerCase());
       return (
         r.title.toLowerCase().includes(q) ||
         r.subtitle.toLowerCase().includes(q) ||
         r.prepMode.toLowerCase().includes(q) ||
         recipeKeywordsLower.some((kw) => kw.includes(q)) ||
-        r.ingredients.some((ing) => ing.name.toLowerCase().includes(q))
+        r.ingredients.some((ing) => ingredientMatchesTerm(ing.name, q))
       );
     });
-  }, [effectiveRecipes, searchQuery, selectedKeywords, listScope, statsByRecipe]);
+  }, [
+    effectiveRecipes,
+    searchQuery,
+    selectedSource,
+    selectedCourse,
+    selectedMethod,
+    listScope,
+    statsByRecipe,
+    watchlistSet,
+    cookbookSet,
+  ]);
 
   // Open recipe detail and increment view count once per opening
   const handleOpenRecipe = (recipeId: string) => {
@@ -509,33 +831,245 @@ export default function App() {
     });
   };
 
-  const handleRateRecipe = (recipeId: string, stars: number) => {
-    setStatsByRecipe((prev) => {
-      const current = prev[recipeId] ?? EMPTY_STATS;
-      let nextRatings = [...current.ratings];
+  const requireVerifiedAccount = (actionLabel: string): boolean => {
+    if (!currentUser?.id) {
+      showToast(`Bitte melde dich an, um ${actionLabel}.`);
+      setAccountModalOpen(true);
+      return false;
+    }
+    if (!currentUser.emailVerified) {
+      showToast('Bitte bestätige zuerst deine E-Mail-Adresse im Konto.');
+      setAccountModalOpen(true);
+      return false;
+    }
+    return true;
+  };
 
-      if (current.myRating !== null) {
-        // Replace previous user rating so changing rating doesn't duplicate
-        const idx = nextRatings.lastIndexOf(current.myRating);
-        if (idx >= 0) {
-          nextRatings[idx] = stars;
-        } else {
-          nextRatings.push(stars);
-        }
-      } else {
-        nextRatings.push(stars);
+  const handleToggleWatchlist = async (recipeId: string) => {
+    if (!requireVerifiedAccount('deine Merkliste zu speichern') || !currentUser?.id) return;
+    const wasSaved = watchlistSet.has(recipeId);
+    const nextSaved = !wasSaved;
+    setWatchlistIds((prev) =>
+      nextSaved ? (prev.includes(recipeId) ? prev : [...prev, recipeId]) : prev.filter((id) => id !== recipeId),
+    );
+    try {
+      await setWatchlistItem(currentUser.id, recipeId, nextSaved);
+      showToast(nextSaved ? 'Zur Merkliste hinzugefügt' : 'Von der Merkliste entfernt');
+    } catch {
+      setWatchlistIds((prev) =>
+        wasSaved ? (prev.includes(recipeId) ? prev : [...prev, recipeId]) : prev.filter((id) => id !== recipeId),
+      );
+      showToast('Merkliste konnte nicht gespeichert werden.');
+    }
+  };
+
+  const handleToggleCookbook = async (recipeId: string) => {
+    if (!requireVerifiedAccount('Rezepte in deinem Kochbuch zu speichern') || !currentUser?.id) return;
+    const wasSaved = cookbookSet.has(recipeId);
+    const nextSaved = !wasSaved;
+    setCookbookIds((prev) =>
+      nextSaved ? (prev.includes(recipeId) ? prev : [...prev, recipeId]) : prev.filter((id) => id !== recipeId),
+    );
+    try {
+      await setCookbookItem(currentUser.id, recipeId, nextSaved);
+      showToast(nextSaved ? 'In deinem Kochbuch gespeichert' : 'Aus deinem Kochbuch entfernt');
+    } catch {
+      setCookbookIds((prev) =>
+        wasSaved ? (prev.includes(recipeId) ? prev : [...prev, recipeId]) : prev.filter((id) => id !== recipeId),
+      );
+      showToast('Kochbuch konnte nicht aktualisiert werden.');
+    }
+  };
+
+  const handleShareRecipe = async (recipe: Recipe) => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}?rezept=${encodeURIComponent(recipe.id)}`;
+    const shareData = {
+      title: recipe.title,
+      text: recipe.subtitle || `Schau dir „${recipe.title}“ bei Geschmackssache an.`,
+      url: shareUrl,
+    };
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        // Fallback to clipboard below
       }
+    }
 
-      return {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Rezept-Link kopiert');
+    } catch {
+      showToast('Link konnte nicht kopiert werden.');
+    }
+  };
+
+  const handleRateDual = async (
+    recipeId: string,
+    category: 'difficulty' | 'result',
+    value: number | null,
+  ) => {
+    if (!requireVerifiedAccount('Rezepte mit Kochlöffeln zu bewerten') || !currentUser?.id) return;
+    setRatingSaving(true);
+    try {
+      await saveRecipeDualRating(recipeId, currentUser.id, { [category]: value });
+      const refreshed = await fetchRecipeRatingSummary(recipeId, currentUser.id);
+      setRatingSummaryByRecipe((prev) => ({ ...prev, [recipeId]: refreshed }));
+      const label = category === 'difficulty' ? 'Schwierigkeit' : 'Endergebnis';
+      if (value === null) {
+        showToast(`${label}-Wertung gelöscht`);
+      } else {
+        showToast(`${label}: ${value} von 10 Kochlöffeln gespeichert`);
+      }
+    } catch (error) {
+      if (error instanceof RatingRequiresCloudRecipeError) {
+        showToast('Dieses Start-Rezept muss zuerst in der Datenbank gespeichert werden.');
+      } else {
+        showToast('Bewertung konnte nicht gespeichert werden.');
+      }
+    } finally {
+      setRatingSaving(false);
+    }
+  };
+
+  const handleOpenFollowing = () => {
+    setPreviousFeedSeenAtIso(feedSeenAtIso);
+    const nowIso = new Date().toISOString();
+    setFeedSeenAtIso(nowIso);
+    if (currentUser?.id) {
+      try {
+        localStorage.setItem(`geschmacksache_feed_seen_${currentUser.id}`, nowIso);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    setView({ name: 'following' });
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleOpenProfile = (uid: string) => {
+    setView({ name: 'profile', uid });
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleToggleFollow = async (targetUid: string) => {
+    if (!requireVerifiedAccount('anderen Profilen zu folgen') || !currentUser?.id) return;
+    if (targetUid === currentUser.id) return;
+    const isCurrentlyFollowing = followingSet.has(targetUid);
+    setFollowBusyUid(targetUid);
+    try {
+      if (isCurrentlyFollowing) {
+        await unfollowUser(currentUser.id, targetUid);
+        setFollowingIds((prev) => prev.filter((id) => id !== targetUid));
+        if (viewedProfile?.uid === targetUid) {
+          setViewedProfile((prev) =>
+            prev ? { ...prev, followerCount: Math.max(0, (prev.followerCount ?? 1) - 1) } : prev,
+          );
+        }
+        showToast('Du folgst diesem Profil nicht mehr');
+      } else {
+        await followUser(currentUser.id, targetUid);
+        setFollowingIds((prev) => (prev.includes(targetUid) ? prev : [...prev, targetUid]));
+        if (viewedProfile?.uid === targetUid) {
+          setViewedProfile((prev) =>
+            prev ? { ...prev, followerCount: (prev.followerCount ?? 0) + 1 } : prev,
+          );
+        }
+        showToast('Du folgst diesem Profil jetzt');
+      }
+    } catch {
+      showToast('Folgen konnte nicht aktualisiert werden (evtl. vom Nutzer deaktiviert).');
+    } finally {
+      setFollowBusyUid(null);
+    }
+  };
+
+  const handleShareProfile = async (profile: PublicProfileInfo) => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}?profil=${encodeURIComponent(profile.uid)}`;
+    const shareData = {
+      title: `${profile.displayName} · Geschmackssache`,
+      text: `Entdecke die Rezepte von ${profile.displayName} bei Geschmackssache.`,
+      url: shareUrl,
+    };
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Profil-Link kopiert');
+    } catch {
+      showToast('Link konnte nicht kopiert werden.');
+    }
+  };
+
+  const handleSubmitCookFeedback = async (
+    recipeId: string,
+    payload: { difficulty: number | null; result: number | null; note: string },
+  ): Promise<boolean> => {
+    if (!requireVerifiedAccount('dein Feedback zu speichern') || !currentUser?.id) return false;
+    try {
+      // 1. Mark recipe as cooked (private history + public counter when cloud recipe exists)
+      const cookedRes = await markRecipeAsCooked(currentUser.id, recipeId);
+      setMyCookedCounts((prev) => ({ ...prev, [recipeId]: cookedRes.myCookedCount }));
+      const refreshedCooked = await fetchRecipeCookedSummary(recipeId, currentUser.id).catch(
+        () => ({
+          count: cookedSummaryByRecipe[recipeId]?.count ?? 0,
+          cookedByMe: true,
+          myCookedCount: cookedRes.myCookedCount,
+        }),
+      );
+      setCookedSummaryByRecipe((prev) => ({
         ...prev,
         [recipeId]: {
-          ...current,
-          ratings: nextRatings,
-          myRating: stars,
+          ...refreshedCooked,
+          cookedByMe: true,
+          myCookedCount: cookedRes.myCookedCount,
         },
-      };
-    });
-    showToast(`Mit ${stars} ${stars === 1 ? 'Stern' : 'Sternen'} bewertet`);
+      }));
+
+      // 2. Save dual 0–10 Kochlöffel rating (graceful if starter-only recipe isn't in cloud yet)
+      if (payload.difficulty !== null || payload.result !== null) {
+        try {
+          await saveRecipeDualRating(recipeId, currentUser.id, {
+            ...(payload.difficulty !== null ? { difficulty: payload.difficulty } : {}),
+            ...(payload.result !== null ? { result: payload.result } : {}),
+          });
+          const refreshedRating = await fetchRecipeRatingSummary(recipeId, currentUser.id);
+          setRatingSummaryByRecipe((prev) => ({ ...prev, [recipeId]: refreshedRating }));
+        } catch (err) {
+          if (!(err instanceof RatingRequiresCloudRecipeError)) {
+            showToast('Als gekocht gezählt – Bewertung konnte nicht gespeichert werden.');
+          }
+        }
+      }
+
+      // 3. Save optional private account-bound note
+      if (payload.note.trim()) {
+        try {
+          const created = await addUserNote(currentUser.id, recipeId, payload.note.trim());
+          setCommentsByRecipe((prev) => ({
+            ...prev,
+            [recipeId]: [created, ...(prev[recipeId] ?? [])],
+          }));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      showToast('Danke! Das Rezept zählt jetzt als „Schon gekocht“.');
+      return true;
+    } catch {
+      showToast('Feedback konnte nicht gespeichert werden.');
+      return false;
+    }
   };
 
   const getServings = (recipe: Recipe) => servingsByRecipe[recipe.id] ?? recipe.baseServings;
@@ -565,36 +1099,49 @@ export default function App() {
     });
   };
 
-  // Comments CRUD per recipe ID
-  const handleAddComment = (recipeId: string, text: string) => {
-    const newComment: RecipeComment = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      text,
-      createdAt: new Date().toISOString(),
-    };
-    setCommentsByRecipe((prev) => ({
-      ...prev,
-      [recipeId]: [newComment, ...(prev[recipeId] ?? [])],
-    }));
-    showToast('Notiz gespeichert');
+  // Account-bound Notes & Comments CRUD (stored exclusively in Firestore under the user account)
+  const handleAddComment = async (recipeId: string, text: string) => {
+    if (!requireVerifiedAccount('Notizen in deinem Konto zu speichern') || !currentUser?.id) return;
+    try {
+      const created = await addUserNote(currentUser.id, recipeId, text);
+      setCommentsByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: [created, ...(prev[recipeId] ?? [])],
+      }));
+      showToast('Notiz im Konto gespeichert');
+    } catch {
+      showToast('Notiz konnte nicht gespeichert werden.');
+    }
   };
 
-  const handleUpdateComment = (recipeId: string, commentId: string, text: string) => {
-    setCommentsByRecipe((prev) => ({
-      ...prev,
-      [recipeId]: (prev[recipeId] ?? []).map((c) =>
-        c.id === commentId ? { ...c, text, updatedAt: new Date().toISOString() } : c,
-      ),
-    }));
-    showToast('Notiz aktualisiert');
+  const handleUpdateComment = async (recipeId: string, commentId: string, text: string) => {
+    if (!requireVerifiedAccount('Notizen zu bearbeiten') || !currentUser?.id) return;
+    try {
+      await updateUserNote(currentUser.id, recipeId, commentId, text);
+      setCommentsByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: (prev[recipeId] ?? []).map((c) =>
+          c.id === commentId ? { ...c, text, updatedAt: new Date().toISOString() } : c,
+        ),
+      }));
+      showToast('Notiz aktualisiert');
+    } catch {
+      showToast('Notiz konnte nicht aktualisiert werden.');
+    }
   };
 
-  const handleDeleteComment = (recipeId: string, commentId: string) => {
-    setCommentsByRecipe((prev) => ({
-      ...prev,
-      [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== commentId),
-    }));
-    showToast('Notiz gelöscht');
+  const handleDeleteComment = async (recipeId: string, commentId: string) => {
+    if (!requireVerifiedAccount('Notizen zu löschen') || !currentUser?.id) return;
+    try {
+      await deleteUserNote(currentUser.id, recipeId, commentId);
+      setCommentsByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== commentId),
+      }));
+      showToast('Notiz gelöscht');
+    } catch {
+      showToast('Notiz konnte nicht gelöscht werden.');
+    }
   };
 
   // Close admin-only modals if the user signs out of the admin account
@@ -769,19 +1316,76 @@ export default function App() {
     startOrResumeTimer(recipe, recipe.steps[idx], idx);
   };
 
-  const handleSaveRecipe = (saved: Recipe) => {
-    setRecipes((prev) => {
-      const exists = prev.some((r) => r.id === saved.id);
-      if (exists) {
-        return prev.map((r) => (r.id === saved.id ? saved : r));
+  const handleSaveRecipe = async (saved: Recipe) => {
+    let persisted = saved;
+    if (currentUser?.emailVerified) {
+      try {
+        persisted = await saveRecipeToCloud(saved, currentUser);
+        setCloudRecipeCount((prev) => (prev === null ? 1 : prev + (recipes.some((r) => r.id === persisted.id) ? 0 : 1)));
+      } catch {
+        showToast('Speichern in der Datenbank fehlgeschlagen. Bitte prüfe deine Verbindung.');
+        return;
       }
-      return [saved, ...prev];
+    } else {
+      setHasUnpublishedRepoChanges(true);
+    }
+
+    setRecipes((prev) => {
+      const exists = prev.some((r) => r.id === persisted.id);
+      if (exists) {
+        return prev.map((r) => (r.id === persisted.id ? persisted : r));
+      }
+      return [persisted, ...prev];
     });
-    setHasUnpublishedRepoChanges(true);
     setEditorOpen(false);
     setEditingRecipe(null);
-    setView({ name: 'detail', recipeId: saved.id });
-    showToast(`„${saved.title}“ gespeichert`);
+    setView({ name: 'detail', recipeId: persisted.id });
+    showToast(
+      persisted.visibility === 'pending'
+        ? `„${persisted.title}“ zur Freigabe eingereicht`
+        : persisted.visibility === 'private'
+          ? `„${persisted.title}“ privat gespeichert`
+          : `„${persisted.title}“ in der Datenbank gespeichert`,
+    );
+  };
+
+  const handleChangeRecipeVisibility = async (recipe: Recipe, nextVisibility: RecipeVisibility) => {
+    if (!canManageRecipes) return;
+    try {
+      await setRecipeVisibilityInCloud(recipe.id, nextVisibility);
+      setRecipes((prev) =>
+        prev.map((r) => (r.id === recipe.id ? { ...r, visibility: nextVisibility } : r)),
+      );
+      showToast(
+        nextVisibility === 'public'
+          ? `„${recipe.title}“ ist jetzt öffentlich sichtbar`
+          : `„${recipe.title}“ auf privat gesetzt`,
+      );
+    } catch {
+      showToast('Status konnte nicht aktualisiert werden.');
+    }
+  };
+
+  const handleSeedStarterRecipes = async () => {
+    if (!currentUser || !canManageRecipes || seedingCloud) return;
+    setSeedingCloud(true);
+    try {
+      const written = await seedStarterRecipesToCloud(STARTER_RECIPES, currentUser);
+      const refreshed = await fetchRecipesFromCloud(currentUser);
+      setCloudRecipeCount(refreshed.cloudCount);
+      if (refreshed.recipes.length > 0) {
+        setRecipes(refreshed.recipes);
+      }
+      showToast(
+        written > 0
+          ? `${written} Starter-Rezept${written === 1 ? '' : 'e'} in Firebase gespeichert`
+          : 'Starter-Rezepte sind bereits in der Datenbank vorhanden',
+      );
+    } catch {
+      showToast('Übertragung in die Datenbank fehlgeschlagen.');
+    } finally {
+      setSeedingCloud(false);
+    }
   };
 
   const handleSavePersonalEdit = (originalRecipe: Recipe, saved: Recipe) => {
@@ -870,9 +1474,19 @@ export default function App() {
     );
   };
 
-  const handleDeleteRecipe = (recipe: Recipe) => {
+  const handleDeleteRecipe = async (recipe: Recipe) => {
+    if (currentUser?.emailVerified && (canManageRecipes || recipe.ownerId === currentUser.id)) {
+      try {
+        await deleteRecipeFromCloud(recipe.id);
+        setCloudRecipeCount((prev) => (prev && prev > 0 ? prev - 1 : 0));
+      } catch {
+        showToast('Löschen in der Datenbank fehlgeschlagen.');
+        return;
+      }
+    } else {
+      setHasUnpublishedRepoChanges(true);
+    }
     setRecipes((prev) => prev.filter((r) => r.id !== recipe.id));
-    setHasUnpublishedRepoChanges(true);
     setPersonalEditsByRecipe((prev) => {
       const next = { ...prev };
       delete next[recipe.id];
@@ -918,7 +1532,11 @@ export default function App() {
 
   const hasStickyTimerBar = timers.length > 0;
   const hasActiveFilter =
-    Boolean(searchQuery.trim()) || selectedKeywords.length > 0 || listScope === 'favorites';
+    Boolean(searchQuery.trim()) ||
+    selectedSource !== null ||
+    selectedCourse !== null ||
+    selectedMethod !== null ||
+    listScope !== 'all';
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#1F1B16] flex flex-col">
@@ -994,6 +1612,36 @@ export default function App() {
               >
                 Favoriten
               </button>
+              <button
+                type="button"
+                onClick={handleOpenFollowing}
+                className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                  view.name === 'following'
+                    ? 'text-[#1F1B16] font-semibold'
+                    : 'hover:text-[#1F1B16]'
+                }`}
+              >
+                Folge ich
+                {unreadFollowingCount > 0 && (
+                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#2D5A3D] text-white tabular-nums leading-none">
+                    {unreadFollowingCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setView({ name: 'finder' });
+                  window.scrollTo({ top: 0 });
+                }}
+                className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  view.name === 'finder'
+                    ? 'text-[#1F1B16] font-semibold'
+                    : 'hover:text-[#1F1B16]'
+                }`}
+              >
+                Rezeptfinder
+              </button>
               {canManageRecipes && (
                 <>
                   <button
@@ -1021,10 +1669,11 @@ export default function App() {
               )}
             </nav>
 
-            {canManageRecipes ? (
+            {canCreateRecipe ? (
               <button
                 type="button"
                 onClick={() => {
+                  setEditorMode('creator');
                   setEditingRecipe(null);
                   setEditorOpen(true);
                 }}
@@ -1044,21 +1693,48 @@ export default function App() {
       {/* Views */}
       {view.name === 'list' && (
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-8 pb-12">
+          {canManageRecipes && cloudRecipeCount === 0 && (
+            <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-[#EBF2ED] border border-[#C6DCCD] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="text-sm text-[#21442D] leading-relaxed">
+                <strong>Deine Firebase-Rezeptdatenbank ist noch leer.</strong> Aktuell werden die
+                lokalen Start-Rezepte angezeigt. Du kannst sie jetzt mit einem Klick dauerhaft in
+                deiner Datenbank anlegen.
+              </div>
+              <button
+                type="button"
+                onClick={handleSeedStarterRecipes}
+                disabled={seedingCloud}
+                className="min-h-[42px] px-4 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] disabled:opacity-60 text-white text-sm font-semibold whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+              >
+                {seedingCloud ? 'Übertrage...' : 'Start-Rezepte speichern'}
+              </button>
+            </div>
+          )}
           {/* Editorial Intro + Search Toolbar */}
           <div className="mb-6 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
             <div>
-              {listScope !== 'favorites' && (
+              {listScope === 'all' && (
                 <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.16em] text-[#2D5A3D] mb-2">
                   Deine Küche · Deine Rezepte · Dein Geschmack
                 </p>
               )}
               <h1 className="font-display text-4xl sm:text-5xl font-semibold text-[#1F1B16] leading-tight">
-                {listScope === 'favorites' ? 'Deine Favoriten' : 'Kochen ist Geschmackssache.'}
+                {listScope === 'favorites'
+                  ? 'Deine Favoriten'
+                  : listScope === 'watchlist'
+                    ? 'Deine Merkliste'
+                    : listScope === 'cookbook'
+                      ? 'Dein Kochbuch'
+                      : 'Kochen ist Geschmackssache.'}
               </h1>
               <p className="text-base sm:text-lg text-[#5C554C] mt-2.5 max-w-[54ch]">
                 {listScope === 'favorites'
                   ? 'Alle Rezepte, die du mit einem Herz markiert hast.'
-                  : 'Finde Inspiration. Passe Rezepte an. Koche auf deine Art.'}
+                  : listScope === 'watchlist'
+                    ? 'Rezepte, die du bald ausprobieren möchtest – gespeichert in deinem Konto.'
+                    : listScope === 'cookbook'
+                      ? 'Deine persönliche Sammlung – verfügbar auf allen deinen Geräten.'
+                      : 'Finde Inspiration. Passe Rezepte an. Koche auf deine Art.'}
               </p>
             </div>
 
@@ -1084,10 +1760,20 @@ export default function App() {
                   </button>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setView({ name: 'finder' });
+                  window.scrollTo({ top: 0 });
+                }}
+                className="mt-2 ml-1 text-xs font-medium text-[#2D5A3D] hover:underline cursor-pointer"
+              >
+                Zutaten-Suche im Rezeptfinder öffnen
+              </button>
             </div>
           </div>
 
-          {/* Count + Discreet Active Filter Chip + Admin JSON Buttons */}
+          {/* Count + Discreet Active Filter Chips + Admin JSON Buttons */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-[#E2DDD3]">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-sm font-medium text-[#5C554C] tabular-nums">
@@ -1108,17 +1794,62 @@ export default function App() {
                 </button>
               )}
 
-              {selectedKeywords.map((kw) => (
+              {listScope === 'watchlist' && (
                 <button
-                  key={kw}
                   type="button"
-                  onClick={() => toggleKeyword(kw)}
+                  onClick={() => setListScope('all')}
                   className="min-h-[30px] px-2.5 rounded-lg bg-[#EBF2ED] border border-[#C6DCCD] text-[#21442D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#DAE8DE] transition-colors"
                 >
-                  Filter aktiv: {kw}
+                  <Bookmark className="w-3 h-3 fill-[#2D5A3D] text-[#2D5A3D]" />
+                  Merkliste
                   <X className="w-3.5 h-3.5" />
                 </button>
-              ))}
+              )}
+
+              {listScope === 'cookbook' && (
+                <button
+                  type="button"
+                  onClick={() => setListScope('all')}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-[#EBF2ED] border border-[#C6DCCD] text-[#21442D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#DAE8DE] transition-colors"
+                >
+                  <BookMarked className="w-3 h-3 text-[#2D5A3D]" />
+                  Mein Kochbuch
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {selectedSource && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSource(null)}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-[#EBF2ED] border border-[#C6DCCD] text-[#21442D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#DAE8DE] transition-colors"
+                >
+                  {SOURCE_TYPE_META[selectedSource].label}
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {selectedCourse && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCourse(null)}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-[#EBF2ED] border border-[#C6DCCD] text-[#21442D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#DAE8DE] transition-colors"
+                >
+                  {COURSE_META[selectedCourse].label}
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {selectedMethod && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMethod(null)}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-[#EBF2ED] border border-[#C6DCCD] text-[#21442D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#DAE8DE] transition-colors"
+                >
+                  {COOKING_METHOD_META[selectedMethod].label}
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             {canManageRecipes && (
@@ -1197,6 +1928,47 @@ export default function App() {
                     Alle Rezepte anzeigen
                   </button>
                 </>
+              ) : (listScope === 'watchlist' && watchlistCount === 0) ||
+                (listScope === 'cookbook' && cookbookCount === 0) ? (
+                <>
+                  {listScope === 'watchlist' ? (
+                    <Bookmark className="w-10 h-10 text-[#C8C0B4] mx-auto mb-3" />
+                  ) : (
+                    <BookMarked className="w-10 h-10 text-[#C8C0B4] mx-auto mb-3" />
+                  )}
+                  <p className="font-display text-2xl font-semibold text-[#1F1B16]">
+                    {!currentUser?.id
+                      ? 'Bitte melde dich an'
+                      : listScope === 'watchlist'
+                        ? 'Deine Merkliste ist noch leer'
+                        : 'Dein Kochbuch ist noch leer'}
+                  </p>
+                  <p className="text-sm text-[#5C554C] mt-2 max-w-md mx-auto">
+                    {!currentUser?.id
+                      ? 'Merkliste und Kochbuch werden ausschließlich in deinem Benutzerkonto gespeichert – so hast du sie auf jedem Gerät dabei.'
+                      : listScope === 'watchlist'
+                        ? 'Tippe bei einem Rezept auf „Merkliste“, um es dir für später vorzumerken.'
+                        : 'Tippe bei einem Rezept auf „In mein Kochbuch“, um es dauerhaft in deiner Sammlung abzulegen.'}
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                    {!currentUser?.id && (
+                      <button
+                        type="button"
+                        onClick={() => setAccountModalOpen(true)}
+                        className="min-h-[46px] px-5 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] text-sm font-semibold text-white cursor-pointer"
+                      >
+                        Anmelden / Konto
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setListScope('all')}
+                      className="min-h-[46px] px-5 rounded-xl bg-[#F1EDE6] hover:bg-[#E2DDD3] text-sm font-semibold text-[#1F1B16] cursor-pointer"
+                    >
+                      Alle Rezepte anzeigen
+                    </button>
+                  </div>
+                </>
               ) : (
                 <>
                   <p className="font-display text-2xl font-semibold text-[#1F1B16]">
@@ -1220,7 +1992,106 @@ export default function App() {
               )}
             </div>
           )}
+
+          {/* Editorial Background Story (Start page only) */}
+          {listScope === 'all' && (
+            <section
+              aria-labelledby="about-geschmackssache-title"
+              className="mt-14 pt-12 border-t border-[#E2DDD3]"
+            >
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+                <div className="lg:col-span-5">
+                  <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.16em] text-[#2D5A3D] mb-2">
+                    Die Idee dahinter
+                  </p>
+                  <h2
+                    id="about-geschmackssache-title"
+                    className="font-display text-3xl sm:text-4xl font-semibold text-[#1F1B16] leading-tight"
+                  >
+                    Warum Geschmackssache so ist, wie es ist.
+                  </h2>
+                  <p className="text-base text-[#5C554C] leading-relaxed mt-4 max-w-[46ch]">
+                    Ich habe diese App entwickelt, weil kaum ein Rezept genau so in jede Küche
+                    passt. Geräte, Vorlieben und Zeit unterscheiden sich von Tag zu Tag – statt
+                    einer starren Sammlung wollte ich ein ruhiges Werkzeug, das sich dir anpasst.
+                  </p>
+                </div>
+
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6">
+                  <div className="pt-4 border-t border-[#E2DDD3]">
+                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
+                      Rezepte als Ausgangspunkt
+                    </h3>
+                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
+                      Portionen skalieren automatisch, und eigene Anpassungen lassen sich speichern,
+                      ohne dass das Original verloren geht.
+                    </p>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#E2DDD3]">
+                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
+                      Passend zu deiner Küche
+                    </h3>
+                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
+                      Ob mit oder ohne Küchenmaschine, Backstahl oder Dampffunktion: Schritte und
+                      Hilfsmittel richten sich nach deiner Ausstattung.
+                    </p>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#E2DDD3]">
+                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
+                      Ruhig beim Kochen
+                    </h3>
+                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
+                      Der Kochmodus führt Schritt für Schritt durchs Rezept, hält laufende Timer
+                      griffbereit und sorgt dafür, dass der Bildschirm nicht ausgeht.
+                    </p>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#E2DDD3]">
+                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
+                      Privat &amp; transparent
+                    </h3>
+                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
+                      Du wählst selbst zwischen Alias, Klarnamen oder anonym. Persönliche Notizen
+                      und Einstellungen bleiben geschützt, und KI-Einsatz wird offen benannt.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
         </main>
+      )}
+
+      {view.name === 'finder' && (
+        <RecipeFinder
+          recipes={effectiveRecipes}
+          watchlistIds={watchlistSet}
+          cookbookIds={cookbookSet}
+          isSignedIn={Boolean(currentUser?.id)}
+          getStats={getStats}
+          getActiveTimersForRecipe={(recipeId) =>
+            timers.filter((t) => t.recipeId === recipeId)
+          }
+          isCustomized={(recipeId) => {
+            const orig = recipes.find((r) => r.id === recipeId);
+            const hasEdit = Boolean(personalEditsByRecipe[recipeId]);
+            const hasAdapt = Boolean(
+              orig &&
+                applyAdaptiveSelection(
+                  personalEditsByRecipe[recipeId] ?? orig,
+                  adaptiveByRecipe[recipeId],
+                  preferences,
+                ).isAdapted,
+            );
+            return hasEdit || hasAdapt;
+          }}
+          onBack={() => setView({ name: 'list' })}
+          onOpenAccount={() => setAccountModalOpen(true)}
+          onOpenRecipe={handleOpenRecipe}
+          onToggleLike={handleToggleLike}
+        />
       )}
 
       {view.name === 'detail' &&
@@ -1244,7 +2115,12 @@ export default function App() {
                 setAssistantMode('start');
                 setAssistantOpen(true);
               }}
-              canEditRecipe={canManageRecipes}
+              canEditRecipe={Boolean(
+                canManageRecipes ||
+                  (currentUser?.emailVerified && activeRecipe.ownerId === currentUser.id),
+              )}
+              canModerateVisibility={canManageRecipes}
+              onChangeVisibility={(nextVis) => handleChangeRecipeVisibility(activeRecipe, nextVis)}
               onEdit={() => {
                 setEditorMode('creator');
                 setEditingRecipe(activeRecipe);
@@ -1252,14 +2128,50 @@ export default function App() {
               }}
               onDelete={() => handleDeleteRecipe(activeRecipe)}
               comments={commentsByRecipe[activeRecipe.id] ?? []}
-              onAddComment={(text) => handleAddComment(activeRecipe.id, text)}
-              onUpdateComment={(commentId, text) =>
-                handleUpdateComment(activeRecipe.id, commentId, text)
-              }
-              onDeleteComment={(commentId) => handleDeleteComment(activeRecipe.id, commentId)}
+              notesSignedIn={Boolean(currentUser?.id)}
+              notesEmailVerified={Boolean(currentUser?.emailVerified)}
+              notesLoading={notesLoading}
+              onOpenAccount={() => setAccountModalOpen(true)}
+              onAddComment={(text) => {
+                void handleAddComment(activeRecipe.id, text);
+              }}
+              onUpdateComment={(commentId, text) => {
+                void handleUpdateComment(activeRecipe.id, commentId, text);
+              }}
+              onDeleteComment={(commentId) => {
+                void handleDeleteComment(activeRecipe.id, commentId);
+              }}
               stats={getStats(activeRecipe.id)}
               onToggleLike={() => handleToggleLike(activeRecipe.id)}
-              onRate={(stars) => handleRateRecipe(activeRecipe.id, stars)}
+              ratingSummary={ratingSummaryByRecipe[activeRecipe.id] ?? EMPTY_RATING_SUMMARY}
+              ratingLoading={ratingLoading}
+              ratingSaving={ratingSaving}
+              onRateDual={(category, val) => {
+                void handleRateDual(activeRecipe.id, category, val);
+              }}
+              cookedSummary={{
+                count: cookedSummaryByRecipe[activeRecipe.id]?.count ?? 0,
+                cookedByMe: Boolean(
+                  cookedSummaryByRecipe[activeRecipe.id]?.cookedByMe ||
+                    myCookedCounts[activeRecipe.id],
+                ),
+                myCookedCount:
+                  myCookedCounts[activeRecipe.id] ??
+                  cookedSummaryByRecipe[activeRecipe.id]?.myCookedCount ??
+                  0,
+              }}
+              onOpenAuthorProfile={handleOpenProfile}
+              isWatchlisted={watchlistSet.has(activeRecipe.id)}
+              onToggleWatchlist={() => {
+                void handleToggleWatchlist(activeRecipe.id);
+              }}
+              inCookbook={cookbookSet.has(activeRecipe.id)}
+              onToggleCookbook={() => {
+                void handleToggleCookbook(activeRecipe.id);
+              }}
+              onShare={() => {
+                void handleShareRecipe(activeRecipe);
+              }}
               getTimerForStep={getTimerForStep}
               getRemainingMs={getRemainingMs}
               hasAssistant={activeAdaptive.hasAssistant}
@@ -1313,6 +2225,86 @@ export default function App() {
           onResetAdaptive={() =>
             handleResetAdaptive(activePersonalBase ?? activeRecipe)
           }
+          existingRating={ratingSummaryByRecipe[activeRecipe.id]?.myRating ?? null}
+          isSignedIn={Boolean(currentUser?.id)}
+          isEmailVerified={Boolean(currentUser?.emailVerified)}
+          onOpenAccount={() => setAccountModalOpen(true)}
+          onSubmitCookFeedback={(payload) => handleSubmitCookFeedback(activeRecipe.id, payload)}
+        />
+      )}
+
+      {view.name === 'following' && (
+        <FollowingFeedView
+          isSignedIn={Boolean(currentUser?.id)}
+          isEmailVerified={Boolean(currentUser?.emailVerified)}
+          currentUid={currentUser?.id ?? null}
+          followingIds={followingIds}
+          feedRecipes={followingFeedRecipes}
+          previousSeenAtIso={previousFeedSeenAtIso}
+          discoverProfiles={discoverProfiles}
+          discoverLoading={discoverLoading}
+          followBusyUid={followBusyUid}
+          getStats={getStats}
+          getActiveTimersForRecipe={(recipeId) => timers.filter((t) => t.recipeId === recipeId)}
+          isCustomized={(recipeId) => {
+            const orig = recipes.find((r) => r.id === recipeId);
+            const hasEdit = Boolean(personalEditsByRecipe[recipeId]);
+            const hasAdapt = Boolean(
+              orig &&
+                applyAdaptiveSelection(
+                  personalEditsByRecipe[recipeId] ?? orig,
+                  adaptiveByRecipe[recipeId],
+                  preferences,
+                ).isAdapted,
+            );
+            return hasEdit || hasAdapt;
+          }}
+          onBack={() => setView({ name: 'list' })}
+          onOpenRecipe={handleOpenRecipe}
+          onToggleLike={handleToggleLike}
+          onOpenProfile={handleOpenProfile}
+          onToggleFollow={(uid) => {
+            void handleToggleFollow(uid);
+          }}
+          onOpenAccount={() => setAccountModalOpen(true)}
+        />
+      )}
+
+      {view.name === 'profile' && (
+        <ProfileView
+          profile={viewedProfile}
+          isLoading={profileLoading}
+          isOwnProfile={Boolean(currentUser?.id && currentUser.id === view.uid)}
+          isFollowing={followingSet.has(view.uid)}
+          followBusy={followBusyUid === view.uid}
+          recipes={effectiveRecipes.filter((r) => r.ownerId === view.uid)}
+          getStats={getStats}
+          getActiveTimersForRecipe={(recipeId) => timers.filter((t) => t.recipeId === recipeId)}
+          isCustomized={(recipeId) => {
+            const orig = recipes.find((r) => r.id === recipeId);
+            const hasEdit = Boolean(personalEditsByRecipe[recipeId]);
+            const hasAdapt = Boolean(
+              orig &&
+                applyAdaptiveSelection(
+                  personalEditsByRecipe[recipeId] ?? orig,
+                  adaptiveByRecipe[recipeId],
+                  preferences,
+                ).isAdapted,
+            );
+            return hasEdit || hasAdapt;
+          }}
+          onBack={() => setView({ name: 'list' })}
+          onOpenRecipe={handleOpenRecipe}
+          onToggleLike={handleToggleLike}
+          onToggleFollow={() => {
+            void handleToggleFollow(view.uid);
+          }}
+          onShareProfile={() => {
+            if (viewedProfile) {
+              void handleShareProfile(viewedProfile);
+            }
+          }}
+          onOpenAccount={() => setAccountModalOpen(true)}
         />
       )}
 
@@ -1357,22 +2349,53 @@ export default function App() {
       <NavigationDrawer
         open={navDrawerOpen}
         onClose={() => setNavDrawerOpen(false)}
+        activeView={view.name}
         scope={listScope}
         onSelectScope={(nextScope) => {
           setListScope(nextScope);
+          setSelectedSource(null);
+          setSelectedCourse(null);
+          setSelectedMethod(null);
           setView({ name: 'list' });
         }}
+        onOpenFinder={() => {
+          setView({ name: 'finder' });
+          window.scrollTo({ top: 0 });
+        }}
+        onOpenFollowing={handleOpenFollowing}
+        unreadFollowingCount={unreadFollowingCount}
         totalCount={recipes.length}
         favoritesCount={favoritesCount}
+        watchlistCount={watchlistCount}
+        cookbookCount={cookbookCount}
         filteredCount={filteredRecipes.length}
-        allKeywords={allKeywords}
-        selectedKeywords={selectedKeywords}
-        onToggleKeyword={toggleKeyword}
+        selectedSource={selectedSource}
+        onSelectSource={(src) => {
+          setSelectedSource(src);
+          setView({ name: 'list' });
+          window.scrollTo({ top: 0 });
+        }}
+        sourceCounts={sourceCounts}
+        selectedCourse={selectedCourse}
+        onSelectCourse={(c) => {
+          setSelectedCourse(c);
+          setView({ name: 'list' });
+          window.scrollTo({ top: 0 });
+        }}
+        courseCounts={courseCounts}
+        selectedMethod={selectedMethod}
+        onSelectMethod={(m) => {
+          setSelectedMethod(m);
+          setView({ name: 'list' });
+          window.scrollTo({ top: 0 });
+        }}
+        methodCounts={methodCounts}
         onResetFilters={resetAllFilters}
         onOpenPreferences={() => setPreferencesOpen(true)}
         enabledEquipmentCount={countEnabledEquipment(preferences)}
         totalEquipmentCount={EQUIPMENT_OPTIONS.length}
         onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
       />
 
       {/* Kitchen Equipment & Preferences Modal */}
@@ -1384,7 +2407,11 @@ export default function App() {
       />
 
       {/* Prepared Account / Login Modal */}
-      <AccountModal open={accountModalOpen} onClose={() => setAccountModalOpen(false)} />
+      <AccountModal
+        open={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        onOpenOwnProfile={handleOpenProfile}
+      />
 
       {/* Ingredients Drawer (in Cook Mode – uses adapted ingredients) */}
       {activeRecipe && effectiveActiveRecipe && (
@@ -1425,11 +2452,12 @@ export default function App() {
         />
       )}
 
-      {/* Recipe Editor Modal (admin mode for base/new recipes, personal mode for local overrides) */}
-      {(editorMode === 'personal' || canManageRecipes) && (
+      {/* Recipe Editor Modal (creator mode for verified users/admins, personal mode for local overrides) */}
+      {(editorMode === 'personal' || canCreateRecipe) && (
         <RecipeEditorModal
           open={editorOpen}
           mode={editorMode}
+          canPublishPublic={canManageRecipes}
           initialRecipe={editingRecipe}
           existingIds={recipes.map((r) => r.id)}
           onClose={() => {
@@ -1440,7 +2468,7 @@ export default function App() {
             if (editorMode === 'personal' && activeRecipe) {
               handleSavePersonalEdit(activeRecipe, saved);
             } else {
-              handleSaveRecipe(saved);
+              void handleSaveRecipe(saved);
             }
           }}
         />
@@ -1463,6 +2491,14 @@ export default function App() {
 
       {/* AI Transparency Disclaimer Modal */}
       <AiDisclaimerModal open={disclaimerOpen} onClose={() => setDisclaimerOpen(false)} />
+
+      {/* Impressum & Datenschutzerklärung Modal */}
+      <LegalModal
+        open={legalModal.open}
+        tab={legalModal.tab}
+        onChangeTab={(tab) => setLegalModal((prev) => ({ ...prev, tab }))}
+        onClose={() => setLegalModal((prev) => ({ ...prev, open: false }))}
+      />
 
       {/* Quiet Toast Feedback */}
       {toast && (
