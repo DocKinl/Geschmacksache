@@ -190,6 +190,52 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidNutritionValue(data, field, maxVal) {
+      return (field in data)
+        && data[field] is number
+        && data[field] >= 0
+        && data[field] <= maxVal;
+    }
+
+    function isValidOptionalNutrition(data) {
+      return !('nutrition' in data) || (
+        data.nutrition is map
+        && data.nutrition.keys().hasAll([
+          'basis',
+          'kcal',
+          'protein',
+          'carbs',
+          'sugar',
+          'fat',
+          'saturatedFat',
+          'fiber',
+          'salt'
+        ])
+        && data.nutrition.keys().hasOnly([
+          'basis',
+          'kcal',
+          'protein',
+          'carbs',
+          'sugar',
+          'fat',
+          'saturatedFat',
+          'fiber',
+          'salt',
+          'note'
+        ])
+        && data.nutrition.basis == 'per-serving'
+        && isValidNutritionValue(data.nutrition, 'kcal', 20000)
+        && isValidNutritionValue(data.nutrition, 'protein', 2000)
+        && isValidNutritionValue(data.nutrition, 'carbs', 2000)
+        && isValidNutritionValue(data.nutrition, 'sugar', 2000)
+        && isValidNutritionValue(data.nutrition, 'fat', 2000)
+        && isValidNutritionValue(data.nutrition, 'saturatedFat', 2000)
+        && isValidNutritionValue(data.nutrition, 'fiber', 1000)
+        && isValidNutritionValue(data.nutrition, 'salt', 500)
+        && isValidOptionalString(data.nutrition, 'note', 200)
+      );
+    }
+
     function isValidRecipe(data, recipeId) {
       return data.keys().hasAll([
           'id',
@@ -231,6 +277,7 @@ service cloud.firestore {
           'restaurantLocation',
           'restaurantWebsite',
           'youtubeUrl',
+          'nutrition',
           'createdAt',
           'updatedAt'
         ])
@@ -264,6 +311,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'restaurantLocation', 100)
         && isValidOptionalHttpsUrl(data, 'restaurantWebsite', 300)
         && isValidOptionalHttpsUrl(data, 'youtubeUrl', 300)
+        && isValidOptionalNutrition(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -287,6 +335,7 @@ service cloud.firestore {
           'category',
           'summary',
           'reason',
+          'ingredientName',
           'status',
           'createdAt',
           'updatedAt'
@@ -297,6 +346,38 @@ service cloud.firestore {
         && data.category in ['ingredient', 'amount', 'tip', 'equipment', 'timing']
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200
         && data.reason is string && data.reason.size() <= 500
+        && isValidOptionalString(data, 'ingredientName', 120)
+        && data.status in ['active', 'hidden']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecipePublicNote(data, noteId, recipeId) {
+      return data.keys().hasAll([
+          'id',
+          'recipeId',
+          'authorId',
+          'authorDisplayName',
+          'text',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'recipeId',
+          'authorId',
+          'authorDisplayName',
+          'text',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == noteId
+        && isValidId(data.recipeId) && data.recipeId == recipeId
+        && isValidId(data.authorId)
+        && data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
         && data.status in ['active', 'hidden']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -606,6 +687,7 @@ service cloud.firestore {
               'restaurantLocation',
               'restaurantWebsite',
               'youtubeUrl',
+              'nutrition',
               'updatedAt'
             ])
           )
@@ -635,6 +717,7 @@ service cloud.firestore {
               'restaurantLocation',
               'restaurantWebsite',
               'youtubeUrl',
+              'nutrition',
               'updatedAt'
             ])
           )
@@ -690,6 +773,7 @@ service cloud.firestore {
                 'category',
                 'summary',
                 'reason',
+                'ingredientName',
                 'updatedAt'
               ])
             )
@@ -706,6 +790,70 @@ service cloud.firestore {
         allow delete: if isVerified()
           && isValidId(recipeId)
           && isValidId(changeId)
+          && (existing().authorId == request.auth.uid || isAdmin());
+      }
+
+      // Opt-in Public Recipe Notes / Community Comments – Zero PII
+      match /publicNotes/{noteId} {
+        allow get: if isValidId(recipeId)
+          && isValidId(noteId)
+          && (
+            existing().status == 'active'
+            || (isSignedIn() && (existing().authorId == request.auth.uid || isAdmin()))
+          );
+
+        allow list: if isValidId(recipeId)
+          && (
+            existing().status == 'active'
+            || (isSignedIn() && (existing().authorId == request.auth.uid || isAdmin()))
+          );
+
+        allow create: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(noteId)
+          && isValidRecipePublicNote(incoming(), noteId, recipeId)
+          && incoming().authorId == request.auth.uid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/recipes/$(recipeId))
+          && (
+            get(/databases/$(database)/documents/recipes/$(recipeId)).data.visibility == 'public'
+            || get(/databases/$(database)/documents/recipes/$(recipeId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(noteId)
+          && isValidRecipePublicNote(incoming(), noteId, recipeId)
+          && incoming().id == existing().id
+          && incoming().recipeId == existing().recipeId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Author edits own public note
+            (
+              existing().authorId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'authorDisplayName',
+                'text',
+                'updatedAt'
+              ])
+            )
+            // Action 2: Admin moderates visibility status
+            || (
+              isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerified()
+          && isValidId(recipeId)
+          && isValidId(noteId)
           && (existing().authorId == request.auth.uid || isAdmin());
       }
 

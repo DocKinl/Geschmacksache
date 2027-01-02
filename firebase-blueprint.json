@@ -369,6 +369,10 @@
           "maxLength": 300,
           "description": "Optionaler HTTPS-Link zu einem YouTube-Kochvideo."
         },
+        "nutrition": {
+          "type": "object",
+          "description": "Optionale manuelle Nährwertangaben pro Portion (kcal, Eiweiß, Kohlenhydrate, Zucker, Fett, ges. Fettsäuren, Ballaststoffe, Salz)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -437,6 +441,11 @@
           "maxLength": 500,
           "description": "Optionale Begründung oder Erfahrungswert."
         },
+        "ingredientName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optionale Referenz auf eine betroffene Zutat (z. B. für die Anzeige direkt neben der Zutatenliste)."
+        },
         "status": {
           "type": "string",
           "enum": ["active", "hidden"],
@@ -460,6 +469,71 @@
         "category",
         "summary",
         "reason",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecipePublicNote": {
+      "title": "RecipePublicNote",
+      "description": "Öffentlich sichtbare Rezeptnotiz bzw. Community-Kommentar (ohne E-Mail oder private Kontodaten).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Eindeutige Notiz-ID."
+        },
+        "recipeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID des zugehörigen Rezepts."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenz-ID des Autors."
+        },
+        "authorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Gewählter Anzeigename (Alias, Klarname oder 'Anonym')."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Inhalt der öffentlichen Notiz."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "hidden"],
+          "description": "Moderationsstatus."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der Erstellung."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-Zeitstempel der letzten Änderung."
+        }
+      },
+      "required": [
+        "id",
+        "recipeId",
+        "authorId",
+        "authorDisplayName",
+        "text",
         "status",
         "createdAt",
         "updatedAt"
@@ -560,7 +634,11 @@
     },
     "/recipes/{recipeId}/changes/{changeId}": {
       "schema": { "$ref": "#/entities/RecipeChange" },
-      "description": "Anpassungen und Inspirationen der Community zu einem Hauptrezept."
+      "description": "Anonymisierte Anpassungen und Inspirationen der Community zu einem Hauptrezept."
+    },
+    "/recipes/{recipeId}/publicNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/RecipePublicNote" },
+      "description": "Opt-in öffentliche Rezeptnotizen und Kommentare (getrennt von privaten Notizen unter /users)."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminEntry" },

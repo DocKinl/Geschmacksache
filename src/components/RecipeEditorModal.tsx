@@ -14,12 +14,14 @@ import {
   Ingredient,
   Recipe,
   RecipeCourse,
+  RecipeNutritionOverride,
   RecipeSourceType,
   RecipeStep,
   RecipeVisibility,
   StepEquipmentVariant,
   StepTimeType,
 } from '../types/recipe';
+import { calculateRecipeNutrition, formatKcal, formatMacroGrams } from '../utils/nutrition';
 import { STEP_ICON_OPTIONS, getStepIcon } from '../utils/icons';
 import {
   formatDurationRange,
@@ -47,8 +49,9 @@ interface RecipeEditorModalProps {
   existingIds: string[];
   mode?: 'creator' | 'personal';
   canPublishPublic?: boolean;
+  canShareAnonymously?: boolean;
   onClose: () => void;
-  onSave: (recipe: Recipe) => void;
+  onSave: (recipe: Recipe, options?: { shareAnonymously?: boolean }) => void;
 }
 
 interface DraftIngredient {
@@ -180,6 +183,7 @@ export function RecipeEditorModal({
   existingIds,
   mode = 'creator',
   canPublishPublic = false,
+  canShareAnonymously = false,
   onClose,
   onSave,
 }: RecipeEditorModalProps) {
@@ -203,6 +207,19 @@ export function RecipeEditorModal({
   const [steps, setSteps] = useState<DraftStep[]>([]);
   const [migratedLegacyNotice, setMigratedLegacyNotice] = useState(false);
   const [openIconPickerIdx, setOpenIconPickerIdx] = useState<number | null>(null);
+  const [shareAnonymously, setShareAnonymously] = useState(true);
+  const [manualNutritionEnabled, setManualNutritionEnabled] = useState(false);
+  const [nutDraft, setNutDraft] = useState({
+    kcal: '',
+    protein: '',
+    carbs: '',
+    sugar: '',
+    fat: '',
+    saturatedFat: '',
+    fiber: '',
+    salt: '',
+    note: '',
+  });
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -210,6 +227,7 @@ export function RecipeEditorModal({
     setError(null);
     setOpenIconPickerIdx(null);
     setMigratedLegacyNotice(false);
+    setShareAnonymously(true);
 
     if (initialRecipe) {
       setTitle(initialRecipe.title);
@@ -230,6 +248,35 @@ export function RecipeEditorModal({
       setKeywordsText((initialRecipe.keywords ?? []).join(', '));
       setImageUrl(initialRecipe.imageUrl || '');
       setImageIsAiGenerated(Boolean(initialRecipe.imageIsAiGenerated));
+      if (initialRecipe.nutrition) {
+        const n = initialRecipe.nutrition;
+        const fmt = (v: number) => String(v).replace('.', ',');
+        setManualNutritionEnabled(true);
+        setNutDraft({
+          kcal: fmt(n.kcal),
+          protein: fmt(n.protein),
+          carbs: fmt(n.carbs),
+          sugar: fmt(n.sugar),
+          fat: fmt(n.fat),
+          saturatedFat: fmt(n.saturatedFat),
+          fiber: fmt(n.fiber),
+          salt: fmt(n.salt),
+          note: n.note || '',
+        });
+      } else {
+        setManualNutritionEnabled(false);
+        setNutDraft({
+          kcal: '',
+          protein: '',
+          carbs: '',
+          sugar: '',
+          fat: '',
+          saturatedFat: '',
+          fiber: '',
+          salt: '',
+          note: '',
+        });
+      }
 
       const draftSteps = initialRecipe.steps.map(toDraftStep);
       const alreadyStepBased = hasStepIngredients(initialRecipe);
@@ -263,6 +310,18 @@ export function RecipeEditorModal({
       setKeywordsText('');
       setImageUrl('');
       setImageIsAiGenerated(false);
+      setManualNutritionEnabled(false);
+      setNutDraft({
+        kcal: '',
+        protein: '',
+        carbs: '',
+        sugar: '',
+        fat: '',
+        saturatedFat: '',
+        fiber: '',
+        salt: '',
+        note: '',
+      });
       setSteps([
         {
           id: 1,
@@ -699,7 +758,52 @@ export function RecipeEditorModal({
       saved.sourceType = initialRecipe.sourceType;
     }
 
-    onSave(saved);
+    if (manualNutritionEnabled) {
+      const parseNum = (raw: string, fallback = 0): number | null => {
+        const cleaned = raw.trim().replace(',', '.');
+        if (!cleaned) return fallback;
+        const n = Number(cleaned);
+        if (!Number.isFinite(n) || n < 0) return null;
+        return Math.round(n * 10) / 10;
+      };
+      const kcal = parseNum(nutDraft.kcal);
+      const protein = parseNum(nutDraft.protein);
+      const carbs = parseNum(nutDraft.carbs);
+      const sugar = parseNum(nutDraft.sugar);
+      const fat = parseNum(nutDraft.fat);
+      const saturatedFat = parseNum(nutDraft.saturatedFat);
+      const fiber = parseNum(nutDraft.fiber);
+      const salt = parseNum(nutDraft.salt);
+      if (
+        kcal === null ||
+        protein === null ||
+        carbs === null ||
+        sugar === null ||
+        fat === null ||
+        saturatedFat === null ||
+        fiber === null ||
+        salt === null
+      ) {
+        setError('Bitte gib bei den Nährwerten nur gültige Zahlen (≥ 0) ein.');
+        return;
+      }
+      const note = nutDraft.note.trim().slice(0, 200);
+      const override: RecipeNutritionOverride = {
+        basis: 'per-serving',
+        kcal,
+        protein,
+        carbs,
+        sugar,
+        fat,
+        saturatedFat,
+        fiber,
+        salt,
+        ...(note ? { note } : {}),
+      };
+      saved.nutrition = override;
+    }
+
+    onSave(saved, isPersonal ? { shareAnonymously: canShareAnonymously && shareAnonymously } : undefined);
   };
 
   return (
@@ -1527,24 +1631,167 @@ export function RecipeEditorModal({
                 )}
               </div>
             </div>
+            {/* Live Nutrition Preview & Optional Manual Override */}
+            {(() => {
+              const parsedServings = Number(baseServings.replace(',', '.'));
+              const safeServ = Number.isFinite(parsedServings) && parsedServings > 0 ? parsedServings : 4;
+              const est = calculateRecipeNutrition(liveSummary.ingredients, safeServ, safeServ);
+              const prefillFromEstimate = () => {
+                const fmt = (v: number, dec = 1) =>
+                  (Math.round(v * Math.pow(10, dec)) / Math.pow(10, dec)).toString().replace('.', ',');
+                setNutDraft((prev) => ({
+                  ...prev,
+                  kcal: fmt(est.estimatedPerServing.kcal, 0),
+                  protein: fmt(est.estimatedPerServing.protein),
+                  carbs: fmt(est.estimatedPerServing.carbs),
+                  sugar: fmt(est.estimatedPerServing.sugar),
+                  fat: fmt(est.estimatedPerServing.fat),
+                  saturatedFat: fmt(est.estimatedPerServing.saturatedFat),
+                  fiber: fmt(est.estimatedPerServing.fiber),
+                  salt: fmt(est.estimatedPerServing.salt),
+                }));
+              };
+
+              return (
+                <div className="pt-4 border-t border-[#E2DDD3] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-[#4A433B]">
+                      <span className="font-semibold text-[#1F1B16]">Nährwerte (pro Portion): </span>
+                      {est.hasData ? (
+                        <span className="tabular-nums">
+                          ca. {formatKcal(est.estimatedPerServing.kcal)} kcal · E{' '}
+                          {formatMacroGrams(est.estimatedPerServing.protein)} · KH{' '}
+                          {formatMacroGrams(est.estimatedPerServing.carbs)} · F{' '}
+                          {formatMacroGrams(est.estimatedPerServing.fat)}
+                        </span>
+                      ) : (
+                        <span className="text-[#6B6257]">
+                          Werden automatisch berechnet, sobald Zutaten erfasst sind.
+                        </span>
+                      )}
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-[#1F1B16] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={manualNutritionEnabled}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setManualNutritionEnabled(next);
+                          if (next && !nutDraft.kcal && est.hasData) {
+                            prefillFromEstimate();
+                          }
+                        }}
+                        className="w-4 h-4 rounded border-[#C8C0B4] accent-[#2D5A3D] cursor-pointer"
+                      />
+                      Manuell überschreiben
+                    </label>
+                  </div>
+
+                  {manualNutritionEnabled && (
+                    <div className="p-4 rounded-2xl bg-white border border-[#E2DDD3] space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-[#5C554C]">
+                          Optional: Eigene Werte pro Portion (z. B. laut Verpackung).
+                        </p>
+                        {est.hasData && (
+                          <button
+                            type="button"
+                            onClick={prefillFromEstimate}
+                            className="text-xs font-semibold text-[#2D5A3D] hover:underline cursor-pointer"
+                          >
+                            Schätzwerte übernehmen
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        {(
+                          [
+                            ['kcal', 'Kalorien (kcal)'],
+                            ['protein', 'Eiweiß (g)'],
+                            ['carbs', 'Kohlenhydrate (g)'],
+                            ['sugar', 'davon Zucker (g)'],
+                            ['fat', 'Fett (g)'],
+                            ['saturatedFat', 'ges. Fettsäuren (g)'],
+                            ['fiber', 'Ballaststoffe (g)'],
+                            ['salt', 'Salz (g)'],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <label key={key} className="block space-y-1">
+                            <span className="text-[#4A433B] font-medium block">{label}</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={nutDraft[key]}
+                              onChange={(e) =>
+                                setNutDraft((prev) => ({ ...prev, [key]: e.target.value }))
+                              }
+                              placeholder="0"
+                              className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm font-mono text-[#1F1B16] tabular-nums"
+                            />
+                          </label>
+                        ))}
+                      </div>
+
+                      <label className="block space-y-1 text-xs">
+                        <span className="text-[#4A433B] font-medium block">
+                          Hinweis zur Angabe (optional)
+                        </span>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={nutDraft.note}
+                          onChange={(e) =>
+                            setNutDraft((prev) => ({ ...prev, note: e.target.value }))
+                          }
+                          placeholder="z. B. ohne optionale Glasur"
+                          className="w-full min-h-[38px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-xs text-[#1F1B16]"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-4 pb-safe bg-white border-t border-[#E2DDD3] flex items-center justify-end gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[48px] px-5 rounded-xl bg-[#F1EDE6] hover:bg-[#E2DDD3] text-[#1F1B16] font-semibold text-sm cursor-pointer"
-          >
-            Abbrechen
-          </button>
-          <button
-            type="submit"
-            className="min-h-[48px] px-6 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] text-white font-semibold text-sm cursor-pointer"
-          >
-            {isPersonal ? 'Änderungen speichern' : 'Speichern'}
-          </button>
+        <div className="px-5 sm:px-6 py-4 pb-safe bg-white border-t border-[#E2DDD3] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
+          {isPersonal && canShareAnonymously ? (
+            <label className="flex items-start gap-2.5 text-xs text-[#4A433B] cursor-pointer select-none max-w-md">
+              <input
+                type="checkbox"
+                checked={shareAnonymously}
+                onChange={(e) => setShareAnonymously(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-[#C8C0B4] accent-[#2D5A3D] cursor-pointer shrink-0"
+              />
+              <span>
+                <strong className="text-[#1F1B16]">Anonymisiert mit der Community teilen</strong>
+                <span className="block text-[11px] text-[#5C554C]">
+                  Zutaten-, Mengen-, Zeit- &amp; Ausstattungsänderungen erscheinen ohne deinen Namen.
+                </span>
+              </span>
+            </label>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center justify-end gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[48px] px-5 rounded-xl bg-[#F1EDE6] hover:bg-[#E2DDD3] text-[#1F1B16] font-semibold text-sm cursor-pointer"
+            >
+              Abbrechen
+            </button>
+            <button
+              type="submit"
+              className="min-h-[48px] px-6 rounded-xl bg-[#2D5A3D] hover:bg-[#21442D] text-white font-semibold text-sm cursor-pointer"
+            >
+              {isPersonal ? 'Änderungen speichern' : 'Speichern'}
+            </button>
+          </div>
         </div>
       </form>
     </div>

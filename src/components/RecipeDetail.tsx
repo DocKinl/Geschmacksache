@@ -27,6 +27,8 @@ import {
 import {
   ActiveTimer,
   Recipe,
+  RecipeChangeDraft,
+  RecipeChangeItem,
   RecipeComment,
   RecipeCookedSummary,
   RecipeRatingSummary,
@@ -35,6 +37,8 @@ import {
 } from '../types/recipe';
 import { getRecipeCoverImage, isRecipeImageAiGenerated } from '../data/starterRecipes';
 import { RecipeComments } from './RecipeComments';
+import { CommunityChangesPanel, countChangesForIngredient } from './CommunityChangesPanel';
+import { NutritionPanel } from './NutritionPanel';
 import { KochloeffelRating } from './KochloeffelRating';
 import {
   formatCountdownMs,
@@ -67,13 +71,25 @@ interface RecipeDetailProps {
   onEdit: () => void;
   onDelete: () => void;
   comments: RecipeComment[];
+  publicNotes: RecipeComment[];
+  publicNotesLoading: boolean;
+  publicDisplayName?: string;
+  currentUserId?: string | null;
+  isAdmin?: boolean;
   notesSignedIn: boolean;
   notesEmailVerified: boolean;
   notesLoading: boolean;
   onOpenAccount: () => void;
-  onAddComment: (text: string) => void;
-  onUpdateComment: (commentId: string, text: string) => void;
-  onDeleteComment: (commentId: string) => void;
+  onAddComment: (text: string, isPublic: boolean) => void;
+  onUpdateComment: (comment: RecipeComment, text: string) => void;
+  onDeleteComment: (comment: RecipeComment) => void;
+  onToggleCommentVisibility: (comment: RecipeComment, nextIsPublic: boolean) => void;
+  onToggleHidePublicNote?: (noteId: string, nextStatus: 'active' | 'hidden') => void;
+  communityChanges: RecipeChangeItem[];
+  changesLoading: boolean;
+  onAddCommunityChange: (draft: RecipeChangeDraft) => Promise<boolean>;
+  onDeleteCommunityChange: (changeId: string) => Promise<void>;
+  onToggleHideCommunityChange?: (changeId: string, nextStatus: 'active' | 'hidden') => Promise<void>;
   stats: RecipeStats;
   onToggleLike: () => void;
   ratingSummary: RecipeRatingSummary;
@@ -114,6 +130,11 @@ export function RecipeDetail({
   onEdit,
   onDelete,
   comments,
+  publicNotes,
+  publicNotesLoading,
+  publicDisplayName,
+  currentUserId = null,
+  isAdmin = false,
   notesSignedIn,
   notesEmailVerified,
   notesLoading,
@@ -121,6 +142,13 @@ export function RecipeDetail({
   onAddComment,
   onUpdateComment,
   onDeleteComment,
+  onToggleCommentVisibility,
+  onToggleHidePublicNote,
+  communityChanges,
+  changesLoading,
+  onAddCommunityChange,
+  onDeleteCommunityChange,
+  onToggleHideCommunityChange,
   stats,
   onToggleLike,
   ratingSummary,
@@ -152,6 +180,7 @@ export function RecipeDetail({
   const [activeImageUrl, setActiveImageUrl] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [changeFilterIngredient, setChangeFilterIngredient] = useState<string | null>(null);
   const coverImage = getRecipeCoverImage(recipe);
   const isAiImage = isRecipeImageAiGenerated(recipe);
   const times = getRecipeTimeBreakdown(recipe);
@@ -182,6 +211,7 @@ export function RecipeDetail({
     setConfirmRestore(false);
     setCheckedEquipment(new Set());
     setPdfError(null);
+    setChangeFilterIngredient(null);
   }, [recipe.id]);
 
   const handlePrint = () => {
@@ -806,33 +836,58 @@ export function RecipeDetail({
                 const isChecked = checkedIngredients.has(idx);
                 const scaled = formatScaledAmount(ing.amount, recipe.baseServings, servings);
                 const amountDisplay = ing.amount === 0 ? ing.unit : `${scaled} ${ing.unit}`.trim();
+                const ideaCount = countChangesForIngredient(communityChanges, ing.name);
 
                 return (
-                  <button
+                  <div
                     key={`${ing.name}-${idx}`}
-                    type="button"
-                    onClick={() => onToggleIngredient(idx)}
-                    className="w-full py-3.5 min-h-[52px] flex items-center gap-3 text-left cursor-pointer group"
+                    className="py-3.5 min-h-[52px] flex items-center gap-3"
                   >
-                    <span
-                      className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                        isChecked
-                          ? 'bg-[#2D5A3D] text-white'
-                          : 'border-2 border-[#C8C0B4] bg-white group-hover:border-[#2D5A3D]'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => onToggleIngredient(idx)}
+                      className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer group"
                     >
-                      {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                    </span>
-
-                    <span className={`flex-1 min-w-0 ${isChecked ? 'line-through text-[#8A8277]' : 'text-[#1F1B16]'}`}>
-                      <span className="font-medium text-base block leading-snug">
-                        {ing.name}
-                        {ing.optional && (
-                          <span className="ml-1.5 text-xs font-normal text-[#5C554C]">(optional)</span>
-                        )}
+                      <span
+                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                          isChecked
+                            ? 'bg-[#2D5A3D] text-white'
+                            : 'border-2 border-[#C8C0B4] bg-white group-hover:border-[#2D5A3D]'
+                        }`}
+                      >
+                        {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
                       </span>
-                      {ing.note && <span className="text-xs text-[#5C554C] block mt-0.5">{ing.note}</span>}
-                    </span>
+
+                      <span className={`flex-1 min-w-0 ${isChecked ? 'line-through text-[#8A8277]' : 'text-[#1F1B16]'}`}>
+                        <span className="font-medium text-base block leading-snug">
+                          {ing.name}
+                          {ing.optional && (
+                            <span className="ml-1.5 text-xs font-normal text-[#5C554C]">(optional)</span>
+                          )}
+                        </span>
+                        {ing.note && <span className="text-xs text-[#5C554C] block mt-0.5">{ing.note}</span>}
+                      </span>
+                    </button>
+
+                    {ideaCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChangeFilterIngredient((prev) => (prev === ing.name ? null : ing.name));
+                          document
+                            .getElementById('community-changes-panel')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors print:hidden ${
+                          changeFilterIngredient === ing.name
+                            ? 'bg-[#2D5A3D] text-white'
+                            : 'bg-[#EBF2ED] text-[#21442D] hover:bg-[#DAE8DE]'
+                        }`}
+                        title={`${ideaCount} anonymisierte Community-Änderung${ideaCount === 1 ? '' : 'en'} anzeigen`}
+                      >
+                        {ideaCount} {ideaCount === 1 ? 'Idee' : 'Ideen'}
+                      </button>
+                    )}
 
                     <span
                       className={`font-mono font-medium text-base tabular-nums shrink-0 ${
@@ -841,11 +896,27 @@ export function RecipeDetail({
                     >
                       {amountDisplay}
                     </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </div>
+
+          <CommunityChangesPanel
+            changes={communityChanges}
+            ingredients={recipe.ingredients}
+            isLoading={changesLoading}
+            isSignedIn={notesSignedIn}
+            isEmailVerified={notesEmailVerified}
+            currentUserId={currentUserId}
+            isAdmin={isAdmin}
+            filterIngredient={changeFilterIngredient}
+            onClearFilter={() => setChangeFilterIngredient(null)}
+            onOpenAccount={onOpenAccount}
+            onAddChange={onAddCommunityChange}
+            onDeleteChange={onDeleteCommunityChange}
+            onToggleHideChange={onToggleHideCommunityChange}
+          />
         </section>
 
         {/* Steps Overview Column */}
@@ -933,17 +1004,28 @@ export function RecipeDetail({
         </section>
       </div>
 
-      {/* Personal account-bound comments / notes */}
+      {/* Nutrition Overview (live calculation + optional manual override) */}
+      <NutritionPanel recipe={recipe} servings={servings} />
+
+      {/* Private & opt-in public notes / community comments */}
       <div className="print:hidden">
         <RecipeComments
           comments={comments}
+          publicNotes={publicNotes}
+          publicDisplayName={publicDisplayName}
+          currentUserId={currentUserId}
+          isAdmin={isAdmin}
           isSignedIn={notesSignedIn}
           isEmailVerified={notesEmailVerified}
           isLoading={notesLoading}
+          publicNotesLoading={publicNotesLoading}
           onOpenAccount={onOpenAccount}
+          onOpenAuthorProfile={onOpenAuthorProfile}
           onAdd={onAddComment}
           onUpdate={onUpdateComment}
           onDelete={onDeleteComment}
+          onToggleVisibility={onToggleCommentVisibility}
+          onToggleHidePublicNote={onToggleHidePublicNote}
         />
       </div>
 

@@ -57,6 +57,7 @@ interface CookModeProps {
     difficulty: number | null;
     result: number | null;
     note: string;
+    noteIsPublic?: boolean;
   }) => Promise<boolean>;
 }
 
@@ -92,6 +93,7 @@ export function CookMode({
   const [fbDifficulty, setFbDifficulty] = useState<number | null>(existingRating?.difficulty ?? null);
   const [fbResult, setFbResult] = useState<number | null>(existingRating?.result ?? null);
   const [fbNote, setFbNote] = useState('');
+  const [fbNotePublic, setFbNotePublic] = useState(false);
   const [fbSubmitting, setFbSubmitting] = useState(false);
   const [fbSubmitted, setFbSubmitted] = useState(false);
   const [hoverDiff, setHoverDiff] = useState<number | null>(null);
@@ -105,6 +107,7 @@ export function CookMode({
   useEffect(() => {
     setShowFeedback(false);
     setFbNote('');
+    setFbNotePublic(false);
     setFbSubmitted(false);
   }, [recipe.id]);
 
@@ -159,6 +162,7 @@ export function CookMode({
         difficulty: fbDifficulty,
         result: fbResult,
         note: fbNote.trim(),
+        noteIsPublic: fbNotePublic,
       });
       if (ok) {
         setFbSubmitted(true);
@@ -262,7 +266,13 @@ export function CookMode({
                 </h1>
                 <p className="text-base text-[#5C554C] max-w-md mx-auto leading-relaxed">
                   Vielen Dank für dein Feedback zu <strong>{recipe.title}</strong>. Deine Bewertung
-                  wurde gespeichert{fbNote.trim() ? ' und deine persönliche Notiz im Konto abgelegt' : ''}.
+                  wurde gespeichert
+                  {fbNote.trim()
+                    ? fbNotePublic
+                      ? ' und deine öffentliche Notiz geteilt'
+                      : ' und deine private Notiz im Konto abgelegt'
+                    : ''}
+                  .
                 </p>
                 <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -436,11 +446,41 @@ export function CookMode({
                       </p>
                     </div>
 
-                    {/* Optional private note */}
-                    <div className="space-y-1.5 pt-4 border-t border-[#E9E4DB]">
-                      <label htmlFor="cook-feedback-note" className="text-sm font-semibold text-[#1F1B16] block">
-                        Eigene Notiz (optional)
-                      </label>
+                    {/* Optional note with private/public switch */}
+                    <div className="space-y-2 pt-4 border-t border-[#E9E4DB]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label htmlFor="cook-feedback-note" className="text-sm font-semibold text-[#1F1B16]">
+                          Eigene Notiz (optional)
+                        </label>
+                        <div
+                          className="inline-flex items-center p-0.5 rounded-lg bg-[#F1EDE6] border border-[#E2DDD3]"
+                          role="radiogroup"
+                          aria-label="Sichtbarkeit der Notiz"
+                        >
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={!fbNotePublic}
+                            onClick={() => setFbNotePublic(false)}
+                            className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                              !fbNotePublic ? 'bg-white text-[#1F1B16]' : 'text-[#5C554C]'
+                            }`}
+                          >
+                            Privat
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={fbNotePublic}
+                            onClick={() => setFbNotePublic(true)}
+                            className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                              fbNotePublic ? 'bg-[#2D5A3D] text-white' : 'text-[#5C554C]'
+                            }`}
+                          >
+                            Öffentlich
+                          </button>
+                        </div>
+                      </div>
                       <textarea
                         id="cook-feedback-note"
                         rows={2}
@@ -451,7 +491,9 @@ export function CookMode({
                         className="w-full p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm sm:text-base text-[#1F1B16] placeholder:text-[#8A8277] resize-y"
                       />
                       <p className="text-[11px] text-[#6B6257]">
-                        Wird ausschließlich in deinem Konto unter „Eigene Notizen“ gespeichert.
+                        {fbNotePublic
+                          ? 'Wird als öffentliche Notiz unter deinem Anzeigenamen geteilt.'
+                          : 'Wird ausschließlich in deinem Konto unter „Deine privaten Notizen“ gespeichert.'}
                       </p>
                     </div>
 

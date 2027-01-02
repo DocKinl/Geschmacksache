@@ -144,7 +144,33 @@ export interface Recipe {
   restaurantLocation?: string;
   restaurantWebsite?: string;
   youtubeUrl?: string;
+  /** Optional manual nutrition override (per serving). If omitted, calculated from ingredients. */
+  nutrition?: RecipeNutritionOverride;
   createdAt?: string;
+}
+
+export interface NutritionValues {
+  /** Kilokalorien (kcal) */
+  kcal: number;
+  /** Eiweiß (g) */
+  protein: number;
+  /** Kohlenhydrate (g) */
+  carbs: number;
+  /** davon Zucker (g) */
+  sugar: number;
+  /** Fett (g) */
+  fat: number;
+  /** davon gesättigte Fettsäuren (g) */
+  saturatedFat: number;
+  /** Ballaststoffe (g) */
+  fiber: number;
+  /** Salz (g) */
+  salt: number;
+}
+
+export interface RecipeNutritionOverride extends NutritionValues {
+  basis: 'per-serving';
+  note?: string;
 }
 
 export interface RecipeComment {
@@ -152,6 +178,37 @@ export interface RecipeComment {
   text: string;
   createdAt: string;
   updatedAt?: string;
+  /** True when stored in /recipes/{recipeId}/publicNotes; false/undefined when strictly private under /users. */
+  isPublic?: boolean;
+  /** Chosen public display name (only populated for public notes). */
+  authorDisplayName?: string;
+  /** Author UID for permission checks on public notes. */
+  authorId?: string;
+  /** Moderation status on public notes. */
+  status?: 'active' | 'hidden';
+}
+
+export type RecipeChangeCategory = 'ingredient' | 'amount' | 'tip' | 'equipment' | 'timing';
+
+export interface RecipeChangeItem {
+  id: string;
+  recipeId: string;
+  authorId: string;
+  authorDisplayName: string;
+  category: RecipeChangeCategory;
+  summary: string;
+  reason: string;
+  ingredientName?: string;
+  status: 'active' | 'hidden';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecipeChangeDraft {
+  category: RecipeChangeCategory;
+  summary: string;
+  reason?: string;
+  ingredientName?: string;
 }
 
 export interface RecipeStats {

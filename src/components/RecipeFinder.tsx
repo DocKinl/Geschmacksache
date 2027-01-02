@@ -1,5 +1,17 @@
 import { useState, useMemo } from 'react';
-import { Search, Plus, X, RotateCcw, ArrowLeft, Bookmark, BookOpen } from 'lucide-react';
+import {
+  Search,
+  Plus,
+  Minus,
+  X,
+  RotateCcw,
+  ArrowLeft,
+  Bookmark,
+  BookOpen,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import {
   ActiveTimer,
   CookingMethod,
@@ -68,6 +80,7 @@ export function RecipeFinder({
   const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
   const [onlyWatchlist, setOnlyWatchlist] = useState(false);
   const [onlyCookbook, setOnlyCookbook] = useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
 
   const watchlistCount = useMemo(
     () => recipes.filter((r) => watchlistIds.has(r.id)).length,
@@ -182,6 +195,15 @@ export function RecipeFinder({
 
   const activeWatchlist = isSignedIn && onlyWatchlist;
   const activeCookbook = isSignedIn && onlyCookbook;
+
+  const advancedFilterCount =
+    (maxActiveSec !== null ? 1 : 0) +
+    (selectedSource !== null ? 1 : 0) +
+    (selectedCourse !== null ? 1 : 0) +
+    (selectedMethod !== null ? 1 : 0) +
+    (activeWatchlist ? 1 : 0) +
+    (activeCookbook ? 1 : 0) +
+    selectedKeywords.length;
 
   const hasAnyFilter =
     Boolean(query.trim()) ||
@@ -353,7 +375,7 @@ export function RecipeFinder({
 
           <div>
             <label htmlFor="finder-include" className="text-sm font-semibold text-[#1F1B16] block mb-2">
-              Zutaten vorhanden
+              Mit folgenden Zutaten
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -418,10 +440,10 @@ export function RecipeFinder({
               <button
                 type="button"
                 onClick={commitExcludeTerm}
-                className="min-h-[46px] px-3.5 rounded-xl bg-[#F1EDE6] hover:bg-[#E2DDD3] text-[#1F1B16] text-sm font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                className="min-h-[46px] px-3.5 rounded-xl bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-sm font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
                 aria-label="Zutat ausschließen"
               >
-                <Plus className="w-4 h-4" />
+                <Minus className="w-4 h-4" />
               </button>
             </div>
             {excludeTerms.length > 0 && (
@@ -442,226 +464,260 @@ export function RecipeFinder({
           </div>
         </div>
 
-        {/* Quick-pick ingredient suggestions */}
-        {suggestedIngredients.length > 0 && (
-          <div className="pt-4 border-t border-[#F1EDE6]">
-            <span className="text-xs font-medium text-[#6B6257] block mb-2">
-              Häufige Zutaten schnell hinzufügen
+        {/* Mobile-only toggle for everything from "Häufige Zutaten" onward */}
+        <div className="md:hidden pt-3 border-t border-[#F1EDE6]">
+          <button
+            type="button"
+            onClick={() => setMobileOptionsOpen((prev) => !prev)}
+            aria-expanded={mobileOptionsOpen}
+            aria-controls="finder-more-options"
+            className="w-full min-h-[44px] px-4 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] hover:bg-[#F1EDE6] text-sm font-semibold text-[#1F1B16] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+          >
+            <span className="inline-flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-[#2D5A3D]" />
+              <span>
+                Weitere Optionen
+                {advancedFilterCount > 0 && (
+                  <span className="ml-1.5 text-xs font-mono text-[#2D5A3D] tabular-nums">
+                    ({advancedFilterCount})
+                  </span>
+                )}
+              </span>
             </span>
-            <div className="flex flex-wrap gap-2">
-              {suggestedIngredients.map((ing) => {
-                const alreadyAdded = includeTerms.some(
-                  (t) => t.toLowerCase() === ing.toLowerCase(),
-                );
-                return (
-                  <button
-                    key={ing}
-                    type="button"
-                    onClick={() => {
-                      if (alreadyAdded) {
-                        setIncludeTerms((prev) =>
-                          prev.filter((t) => t.toLowerCase() !== ing.toLowerCase()),
-                        );
-                      } else {
-                        commitIncludeTerm(ing);
-                      }
-                    }}
-                    aria-pressed={alreadyAdded}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      alreadyAdded
-                        ? 'bg-[#2D5A3D] text-white'
-                        : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
-                    }`}
-                  >
-                    {ing}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Facet Filters Row */}
-        <div className="pt-5 border-t border-[#E2DDD3] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <label className="block">
-            <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">
-              Max. Arbeitszeit
-            </span>
-            <select
-              value={maxActiveSec === null ? '' : String(maxActiveSec)}
-              onChange={(e) =>
-                setMaxActiveSec(e.target.value ? Number(e.target.value) : null)
-              }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
-            >
-              {MAX_ACTIVE_OPTIONS.map((opt) => (
-                <option key={opt.label} value={opt.value === null ? '' : String(opt.value)}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">Herkunft</span>
-            <select
-              value={selectedSource ?? ''}
-              onChange={(e) =>
-                setSelectedSource((e.target.value as RecipeSourceType) || null)
-              }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
-            >
-              <option value="">Alle</option>
-              {visibleSources.map((st) => (
-                <option key={st} value={st}>
-                  {SOURCE_TYPE_META[st].label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">Kategorie</span>
-            <select
-              value={selectedCourse ?? ''}
-              onChange={(e) =>
-                setSelectedCourse((e.target.value as RecipeCourse) || null)
-              }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
-            >
-              <option value="">Alle</option>
-              {visibleCourses.map((c) => (
-                <option key={c} value={c}>
-                  {COURSE_META[c].label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">Zubereitung</span>
-            <select
-              value={selectedMethod ?? ''}
-              onChange={(e) =>
-                setSelectedMethod((e.target.value as CookingMethod) || null)
-              }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
-            >
-              <option value="">Alle</option>
-              {ALL_COOKING_METHODS.map((m) => (
-                <option key={m} value={m}>
-                  {COOKING_METHOD_META[m].label}
-                </option>
-              ))}
-            </select>
-          </label>
+            {mobileOptionsOpen ? (
+              <ChevronUp className="w-4 h-4 text-[#5C554C]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#5C554C]" />
+            )}
+          </button>
         </div>
 
-        {/* Personal Lists Filter Row */}
-        <div className="pt-4 border-t border-[#F1EDE6]">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <span className="text-xs font-semibold text-[#6B6257]">Meine Listen</span>
-            {activeWatchlist && activeCookbook && (
-              <span className="text-xs text-[#5C554C]">
-                Zeigt Treffer aus beiden Listen
+        {/* Collapsible on mobile, always visible on tablet/desktop */}
+        <div
+          id="finder-more-options"
+          className={`${mobileOptionsOpen ? 'block' : 'hidden'} md:block space-y-6`}
+        >
+          {/* Quick-pick ingredient suggestions */}
+          {suggestedIngredients.length > 0 && (
+            <div className="md:pt-4 md:border-t md:border-[#F1EDE6]">
+              <span className="text-xs font-medium text-[#6B6257] block mb-2">
+                Häufige Zutaten schnell hinzufügen
               </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              aria-pressed={activeWatchlist}
-              onClick={() => {
-                if (!isSignedIn) {
-                  onOpenAccount();
-                  return;
-                }
-                setOnlyWatchlist((prev) => !prev);
-              }}
-              className={`min-h-[40px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                activeWatchlist
-                  ? 'bg-[#2D5A3D] text-white'
-                  : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
-              }`}
-            >
-              <Bookmark className={`w-4 h-4 shrink-0 ${activeWatchlist ? 'fill-white' : 'text-[#2D5A3D]'}`} />
-              <span>Auf meiner Merkliste</span>
-              {isSignedIn && (
-                <span
-                  className={`text-xs font-mono tabular-nums ${
-                    activeWatchlist ? 'text-white/85' : 'text-[#6B6257]'
-                  }`}
-                >
-                  {watchlistCount}
-                </span>
-              )}
-            </button>
+              <div className="flex flex-wrap gap-2">
+                {suggestedIngredients.map((ing) => {
+                  const alreadyAdded = includeTerms.some(
+                    (t) => t.toLowerCase() === ing.toLowerCase(),
+                  );
+                  return (
+                    <button
+                      key={ing}
+                      type="button"
+                      onClick={() => {
+                        if (alreadyAdded) {
+                          setIncludeTerms((prev) =>
+                            prev.filter((t) => t.toLowerCase() !== ing.toLowerCase()),
+                          );
+                        } else {
+                          commitIncludeTerm(ing);
+                        }
+                      }}
+                      aria-pressed={alreadyAdded}
+                      className={`min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        alreadyAdded
+                          ? 'bg-[#2D5A3D] text-white'
+                          : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
+                      }`}
+                    >
+                      {ing}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-            <button
-              type="button"
-              aria-pressed={activeCookbook}
-              onClick={() => {
-                if (!isSignedIn) {
-                  onOpenAccount();
-                  return;
-                }
-                setOnlyCookbook((prev) => !prev);
-              }}
-              className={`min-h-[40px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                activeCookbook
-                  ? 'bg-[#2D5A3D] text-white'
-                  : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
-              }`}
-            >
-              <BookOpen className={`w-4 h-4 shrink-0 ${activeCookbook ? 'text-white' : 'text-[#2D5A3D]'}`} />
-              <span>In meinem Kochbuch</span>
-              {isSignedIn && (
-                <span
-                  className={`text-xs font-mono tabular-nums ${
-                    activeCookbook ? 'text-white/85' : 'text-[#6B6257]'
-                  }`}
-                >
-                  {cookbookCount}
-                </span>
-              )}
-            </button>
-
-            {!isSignedIn && (
-              <span className="text-xs text-[#6B6257]">
-                Zum Filtern nach deinen Listen bitte anmelden.
+          {/* Facet Filters Row */}
+          <div className="pt-5 border-t border-[#E2DDD3] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <label className="block">
+              <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">
+                Max. Arbeitszeit
               </span>
-            )}
-          </div>
-        </div>
+              <select
+                value={maxActiveSec === null ? '' : String(maxActiveSec)}
+                onChange={(e) =>
+                  setMaxActiveSec(e.target.value ? Number(e.target.value) : null)
+                }
+                className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
+              >
+                {MAX_ACTIVE_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.value === null ? '' : String(opt.value)}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-        {/* Keywords (relocated from main sidebar menu) */}
-        {allKeywords.length > 0 && (
+            <label className="block">
+              <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">Herkunft</span>
+              <select
+                value={selectedSource ?? ''}
+                onChange={(e) =>
+                  setSelectedSource((e.target.value as RecipeSourceType) || null)
+                }
+                className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
+              >
+                <option value="">Alle</option>
+                {visibleSources.map((st) => (
+                  <option key={st} value={st}>
+                    {SOURCE_TYPE_META[st].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">Kategorie</span>
+              <select
+                value={selectedCourse ?? ''}
+                onChange={(e) =>
+                  setSelectedCourse((e.target.value as RecipeCourse) || null)
+                }
+                className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
+              >
+                <option value="">Alle</option>
+                {visibleCourses.map((c) => (
+                  <option key={c} value={c}>
+                    {COURSE_META[c].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-[#6B6257] block mb-1.5">Zubereitung</span>
+              <select
+                value={selectedMethod ?? ''}
+                onChange={(e) =>
+                  setSelectedMethod((e.target.value as CookingMethod) || null)
+                }
+                className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#D4CEC3] text-sm text-[#1F1B16]"
+              >
+                <option value="">Alle</option>
+                {ALL_COOKING_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {COOKING_METHOD_META[m].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* Personal Lists Filter Row */}
           <div className="pt-4 border-t border-[#F1EDE6]">
-            <span className="text-xs font-semibold text-[#6B6257] block mb-2">Schlagwörter</span>
-            <div className="flex flex-wrap gap-2">
-              {allKeywords.map((kw) => {
-                const active = selectedKeywords.some(
-                  (sel) => sel.toLowerCase() === kw.toLowerCase(),
-                );
-                return (
-                  <button
-                    key={kw}
-                    type="button"
-                    onClick={() => toggleKeyword(kw)}
-                    aria-pressed={active}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-[#2D5A3D] text-white'
-                        : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-semibold text-[#6B6257]">Meine Listen</span>
+              {activeWatchlist && activeCookbook && (
+                <span className="text-xs text-[#5C554C]">
+                  Zeigt Treffer aus beiden Listen
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                aria-pressed={activeWatchlist}
+                onClick={() => {
+                  if (!isSignedIn) {
+                    onOpenAccount();
+                    return;
+                  }
+                  setOnlyWatchlist((prev) => !prev);
+                }}
+                className={`min-h-[40px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                  activeWatchlist
+                    ? 'bg-[#2D5A3D] text-white'
+                    : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 shrink-0 ${activeWatchlist ? 'fill-white' : 'text-[#2D5A3D]'}`} />
+                <span>Auf meiner Merkliste</span>
+                {isSignedIn && (
+                  <span
+                    className={`text-xs font-mono tabular-nums ${
+                      activeWatchlist ? 'text-white/85' : 'text-[#6B6257]'
                     }`}
                   >
-                    {kw}
-                  </button>
-                );
-              })}
+                    {watchlistCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={activeCookbook}
+                onClick={() => {
+                  if (!isSignedIn) {
+                    onOpenAccount();
+                    return;
+                  }
+                  setOnlyCookbook((prev) => !prev);
+                }}
+                className={`min-h-[40px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                  activeCookbook
+                    ? 'bg-[#2D5A3D] text-white'
+                    : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
+                }`}
+              >
+                <BookOpen className={`w-4 h-4 shrink-0 ${activeCookbook ? 'text-white' : 'text-[#2D5A3D]'}`} />
+                <span>In meinem Kochbuch</span>
+                {isSignedIn && (
+                  <span
+                    className={`text-xs font-mono tabular-nums ${
+                      activeCookbook ? 'text-white/85' : 'text-[#6B6257]'
+                    }`}
+                  >
+                    {cookbookCount}
+                  </span>
+                )}
+              </button>
+
+              {!isSignedIn && (
+                <span className="text-xs text-[#6B6257]">
+                  Zum Filtern nach deinen Listen bitte anmelden.
+                </span>
+              )}
             </div>
           </div>
-        )}
+
+          {/* Keywords (relocated from main sidebar menu) */}
+          {allKeywords.length > 0 && (
+            <div className="pt-4 border-t border-[#F1EDE6]">
+              <span className="text-xs font-semibold text-[#6B6257] block mb-2">Schlagwörter</span>
+              <div className="flex flex-wrap gap-2">
+                {allKeywords.map((kw) => {
+                  const active = selectedKeywords.some(
+                    (sel) => sel.toLowerCase() === kw.toLowerCase(),
+                  );
+                  return (
+                    <button
+                      key={kw}
+                      type="button"
+                      onClick={() => toggleKeyword(kw)}
+                      aria-pressed={active}
+                      className={`min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#2D5A3D] text-white'
+                          : 'bg-[#FAF8F5] border border-[#E2DDD3] text-[#1F1B16] hover:bg-[#F1EDE6]'
+                      }`}
+                    >
+                      {kw}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Result Header */}

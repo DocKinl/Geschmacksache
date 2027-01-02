@@ -361,14 +361,24 @@ const INGREDIENT_SYNONYM_GROUPS: string[][] = [
   ['olivenoel', 'olivenol', 'oel'],
   ['puderzucker', 'staubzucker'],
   ['zucker', 'kristallzucker', 'rohrzucker', 'vanillezucker'],
-  ['vanille', 'vanillezucker', 'vanilleschote'],
+  ['vanille', 'vanillezucker', 'vanilleschote', 'vanilleschoten'],
   ['ei', 'eier'],
+  ['apfel', 'aepfel'],
+  ['nuss', 'nuesse'],
+  ['walnuss', 'walnuesse'],
+  ['haselnuss', 'haselnuesse'],
+  ['blatt', 'blaetter'],
+  ['lorbeerblatt', 'lorbeerblaetter'],
+  ['kraut', 'kraeuter'],
+  ['wurst', 'wuerste'],
+  ['kuerbis', 'kuerbisse'],
+  ['pilz', 'pilze'],
   ['butter', 'suessrahmbutter'],
   ['salz', 'meersalz'],
   ['pfeffer', 'schwarzer pfeffer'],
   ['basilikum', 'frisches basilikum'],
-  ['zitrone', 'zitronensaft', 'zitronenschale'],
-  ['paprika', 'paprikaschote', 'peperoni'],
+  ['zitrone', 'zitronen', 'zitronensaft', 'zitronenschale'],
+  ['paprika', 'paprikas', 'paprikaschote', 'paprikaschoten', 'peperoni'],
   ['mozzarella', 'kaese', 'parmesan', 'hartkaese'],
   ['quark', 'topfen'],
   ['gries', 'griess', 'hartweizengriess'],
@@ -388,16 +398,62 @@ for (const group of INGREDIENT_SYNONYM_GROUPS) {
   }
 }
 
+/**
+ * Generates common German singular/plural variants for a normalized word.
+ * Avoids aggressive mutation on very short words (len <= 2) to prevent false positives (e.g. "Ei" != "Eis").
+ */
+function generateGermanSingularPluralVariants(normWord: string): string[] {
+  const out = new Set<string>([normWord]);
+  if (!normWord || normWord.includes(' ') || normWord.length < 3) {
+    return Array.from(out);
+  }
+
+  // Plural -> Singular candidates
+  if (normWord.length >= 5 && normWord.endsWith('en')) {
+    out.add(normWord.slice(0, -1)); // z. B. tomaten -> tomate
+    out.add(normWord.slice(0, -2)); // z. B. bohnen -> bohn, zitronen -> zitron
+  }
+  if (normWord.length >= 4 && normWord.endsWith('n') && !normWord.endsWith('en')) {
+    out.add(normWord.slice(0, -1)); // z. B. zwiebeln -> zwiebel, kartoffeln -> kartoffel, mandeln -> mandel
+  }
+  if (normWord.length >= 4 && normWord.endsWith('e')) {
+    out.add(normWord.slice(0, -1)); // z. B. pilze -> pilz, kerne -> kern, gewuerze -> gewuerz
+    out.add(`${normWord}n`); // z. B. tomate -> tomaten, moehre -> moehren
+  }
+  if (normWord.length >= 4 && normWord.endsWith('s') && !normWord.endsWith('ss') && !normWord.endsWith('is')) {
+    out.add(normWord.slice(0, -1)); // z. B. champignons -> champignon, avocados -> avocado
+  }
+
+  // Singular -> Plural candidates
+  if (!normWord.endsWith('e') && !normWord.endsWith('n') && !normWord.endsWith('s')) {
+    out.add(`${normWord}e`); // z. B. pilz -> pilze, kern -> kerne
+    out.add(`${normWord}s`); // z. B. champignon -> champignons, steak -> steaks
+    if (normWord.endsWith('el') || normWord.endsWith('er')) {
+      out.add(`${normWord}n`); // z. B. zwiebel -> zwiebeln, kartoffel -> kartoffeln, mandel -> mandeln
+    }
+  }
+  if (normWord.endsWith('o') || normWord.endsWith('a')) {
+    out.add(`${normWord}s`); // z. B. mango -> mangos, paprika -> paprikas
+  }
+
+  return Array.from(out).filter((w) => w.length >= 2);
+}
+
 export function expandSearchTerm(rawTerm: string): string[] {
   const norm = normalizeIngredientKey(rawTerm);
   if (!norm) return [];
-  const terms = new Set<string>([norm]);
-  for (const [key, group] of SYNONYM_LOOKUP.entries()) {
-    if (key === norm || norm.includes(key) || key.includes(norm)) {
-      if (norm.length >= 3 && key.length >= 3) {
-        for (const syn of group) terms.add(syn);
-      } else if (key === norm) {
-        for (const syn of group) terms.add(syn);
+  const terms = new Set<string>(generateGermanSingularPluralVariants(norm));
+
+  const snapshot = Array.from(terms);
+  for (const candidate of snapshot) {
+    for (const [key, group] of SYNONYM_LOOKUP.entries()) {
+      if (key === candidate || (candidate.length >= 3 && key.length >= 3 && (candidate.includes(key) || key.includes(candidate)))) {
+        for (const syn of group) {
+          terms.add(syn);
+          for (const variant of generateGermanSingularPluralVariants(syn)) {
+            terms.add(variant);
+          }
+        }
       }
     }
   }
@@ -408,10 +464,12 @@ export function ingredientMatchesTerm(ingredientName: string, rawTerm: string): 
   const normIng = normalizeIngredientKey(ingredientName);
   const expanded = expandSearchTerm(rawTerm);
   if (!normIng || expanded.length === 0) return false;
+  const ingTokens = normIng.split(/[\s-]+/).filter(Boolean);
   return expanded.some((t) => {
     if (t.length <= 2) {
-      return normIng.split(' ').includes(t);
+      return ingTokens.includes(t);
     }
+    if (ingTokens.includes(t)) return true;
     return normIng.includes(t) || t.includes(normIng);
   });
 }

@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -18,6 +19,7 @@ import type {
   CookingMethod,
   Recipe,
   RecipeCourse,
+  RecipeNutritionOverride,
   RecipeSourceType,
   RecipeVisibility,
 } from '../types/recipe';
@@ -219,6 +221,25 @@ function buildPayload(
   if (isHttpsUrl(recipe.youtubeUrl, 300)) {
     payload.youtubeUrl = recipe.youtubeUrl.trim();
   }
+  if (recipe.nutrition && recipe.nutrition.basis === 'per-serving') {
+    const clamp = (val: unknown, max: number): number => {
+      const n = typeof val === 'number' && Number.isFinite(val) ? val : 0;
+      return Math.max(0, Math.min(max, Math.round(n * 10) / 10));
+    };
+    const note = recipe.nutrition.note?.trim().slice(0, 200);
+    payload.nutrition = {
+      basis: 'per-serving',
+      kcal: clamp(recipe.nutrition.kcal, 20000),
+      protein: clamp(recipe.nutrition.protein, 2000),
+      carbs: clamp(recipe.nutrition.carbs, 2000),
+      sugar: clamp(recipe.nutrition.sugar, 2000),
+      fat: clamp(recipe.nutrition.fat, 2000),
+      saturatedFat: clamp(recipe.nutrition.saturatedFat, 2000),
+      fiber: clamp(recipe.nutrition.fiber, 1000),
+      salt: clamp(recipe.nutrition.salt, 500),
+      ...(note ? { note } : {}),
+    };
+  }
 
   return stripUndefined(payload);
 }
@@ -248,6 +269,45 @@ function normalizeSourceType(
     return existing;
   }
   return 'community';
+}
+
+function parseNutrition(raw: unknown): RecipeNutritionOverride | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const n = raw as Record<string, unknown>;
+  if (n.basis !== 'per-serving') return undefined;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const kcal = num(n.kcal);
+  const protein = num(n.protein);
+  const carbs = num(n.carbs);
+  const sugar = num(n.sugar);
+  const fat = num(n.fat);
+  const saturatedFat = num(n.saturatedFat);
+  const fiber = num(n.fiber);
+  const salt = num(n.salt);
+  if (
+    kcal === null ||
+    protein === null ||
+    carbs === null ||
+    sugar === null ||
+    fat === null ||
+    saturatedFat === null ||
+    fiber === null ||
+    salt === null
+  ) {
+    return undefined;
+  }
+  return {
+    basis: 'per-serving',
+    kcal,
+    protein,
+    carbs,
+    sugar,
+    fat,
+    saturatedFat,
+    fiber,
+    salt,
+    ...(typeof n.note === 'string' && n.note.trim() ? { note: n.note.trim() } : {}),
+  };
 }
 
 function docToRecipe(id: string, data: DocumentData): Recipe | null {
@@ -295,6 +355,7 @@ function docToRecipe(id: string, data: DocumentData): Recipe | null {
     restaurantLocation: typeof data.restaurantLocation === 'string' ? data.restaurantLocation : undefined,
     restaurantWebsite: typeof data.restaurantWebsite === 'string' ? data.restaurantWebsite : undefined,
     youtubeUrl: typeof data.youtubeUrl === 'string' ? data.youtubeUrl : undefined,
+    nutrition: parseNutrition(data.nutrition),
     createdAt:
       data.createdAt instanceof Timestamp
         ? data.createdAt.toDate().toISOString()
@@ -400,6 +461,7 @@ export async function saveRecipeToCloud(recipe: Recipe, user: AuthUser): Promise
       void _ownerId;
       await updateDoc(ref, {
         ...mutableFields,
+        ...(!recipe.nutrition ? { nutrition: deleteField() } : {}),
         updatedAt: serverTimestamp(),
       });
 

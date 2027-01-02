@@ -18,6 +18,8 @@ import {
   CookingMethod,
   PublicProfileInfo,
   Recipe,
+  RecipeChangeDraft,
+  RecipeChangeItem,
   RecipeComment,
   RecipeCookedSummary,
   RecipeCourse,
@@ -46,6 +48,7 @@ import { LegalModal, type LegalTab } from './components/LegalModal';
 import { RecipeFinder } from './components/RecipeFinder';
 import { ProfileView } from './components/ProfileView';
 import { FollowingFeedView } from './components/FollowingFeedView';
+import { AboutView } from './components/AboutView';
 import { useAuth } from './context/AuthContext';
 import {
   fetchUserPreferencesFromCloud,
@@ -83,6 +86,19 @@ import {
   markRecipeAsCooked,
   unfollowUser,
 } from './lib/socialCloud';
+import {
+  CloudRecipeRequiredError,
+  addPublicNote,
+  addRecipeChange,
+  deletePublicNote,
+  deleteRecipeChange,
+  fetchRecipeChanges,
+  fetchRecipePublicNotes,
+  setPublicNoteStatus,
+  setRecipeChangeStatus,
+  updatePublicNote,
+} from './lib/recipeCommunityCloud';
+import { computeAnonymizedRecipeChanges } from './utils/recipeDiff';
 import geschmackssacheLogo from './assets/images/geschmackssache_logo.jpg';
 import {
   applyAdaptiveSelection,
@@ -130,6 +146,7 @@ const EMPTY_STATS: RecipeStats = {
 type ViewState =
   | { name: 'list' }
   | { name: 'finder' }
+  | { name: 'about' }
   | { name: 'following' }
   | { name: 'profile'; uid: string }
   | { name: 'detail'; recipeId: string }
@@ -245,6 +262,14 @@ export default function App() {
   >({});
   const [ratingLoading, setRatingLoading] = useState(false);
   const [ratingSaving, setRatingSaving] = useState(false);
+  const [publicNotesByRecipe, setPublicNotesByRecipe] = useState<
+    Record<string, RecipeComment[]>
+  >({});
+  const [publicNotesLoading, setPublicNotesLoading] = useState(false);
+  const [changesByRecipe, setChangesByRecipe] = useState<
+    Record<string, RecipeChangeItem[]>
+  >({});
+  const [changesLoading, setChangesLoading] = useState(false);
   const [cookedSummaryByRecipe, setCookedSummaryByRecipe] = useState<
     Record<string, RecipeCookedSummary>
   >({});
@@ -415,6 +440,11 @@ export default function App() {
   useEffect(() => {
     if (deepLinkHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
+    if (params.get('seite')?.trim() === 'ueber') {
+      deepLinkHandledRef.current = true;
+      setView({ name: 'about' });
+      return;
+    }
     const sharedProfileUid = params.get('profil')?.trim();
     if (sharedProfileUid) {
       deepLinkHandledRef.current = true;
@@ -623,10 +653,49 @@ export default function App() {
       setNotesLoading(false);
     }
 
+    const viewerIsAdmin = Boolean(currentUser?.emailVerified && currentUser.isAdmin);
+    setPublicNotesLoading(true);
+    fetchRecipePublicNotes(detailRecipeId, viewerIsAdmin)
+      .then((notes) => {
+        if (active) {
+          setPublicNotesByRecipe((prev) => ({ ...prev, [detailRecipeId]: notes }));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setPublicNotesByRecipe((prev) => ({
+            ...prev,
+            [detailRecipeId]: prev[detailRecipeId] ?? [],
+          }));
+        }
+      })
+      .finally(() => {
+        if (active) setPublicNotesLoading(false);
+      });
+
+    setChangesLoading(true);
+    fetchRecipeChanges(detailRecipeId, viewerIsAdmin)
+      .then((list) => {
+        if (active) {
+          setChangesByRecipe((prev) => ({ ...prev, [detailRecipeId]: list }));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setChangesByRecipe((prev) => ({
+            ...prev,
+            [detailRecipeId]: prev[detailRecipeId] ?? [],
+          }));
+        }
+      })
+      .finally(() => {
+        if (active) setChangesLoading(false);
+      });
+
     return () => {
       active = false;
     };
-  }, [detailRecipeId, authReady, currentUser?.id, currentUser?.emailVerified]);
+  }, [detailRecipeId, authReady, currentUser?.id, currentUser?.emailVerified, currentUser?.isAdmin]);
 
   // Load opt-in public profile when entering profile view
   const profileViewUid = view.name === 'profile' ? view.uid : null;
@@ -1012,7 +1081,12 @@ export default function App() {
 
   const handleSubmitCookFeedback = async (
     recipeId: string,
-    payload: { difficulty: number | null; result: number | null; note: string },
+    payload: {
+      difficulty: number | null;
+      result: number | null;
+      note: string;
+      noteIsPublic?: boolean;
+    },
   ): Promise<boolean> => {
     if (!requireVerifiedAccount('dein Feedback zu speichern') || !currentUser?.id) return false;
     try {
@@ -1051,16 +1125,41 @@ export default function App() {
         }
       }
 
-      // 3. Save optional private account-bound note
+      // 3. Save optional private or public note
       if (payload.note.trim()) {
         try {
-          const created = await addUserNote(currentUser.id, recipeId, payload.note.trim());
-          setCommentsByRecipe((prev) => ({
-            ...prev,
-            [recipeId]: [created, ...(prev[recipeId] ?? [])],
-          }));
-        } catch {
-          // Non-fatal
+          if (payload.noteIsPublic) {
+            const createdPub = await addPublicNote(
+              recipeId,
+              currentUser.id,
+              currentUser.publicDisplayName || 'Anonym',
+              payload.note.trim(),
+            );
+            setPublicNotesByRecipe((prev) => ({
+              ...prev,
+              [recipeId]: [createdPub, ...(prev[recipeId] ?? [])],
+            }));
+          } else {
+            const created = await addUserNote(currentUser.id, recipeId, payload.note.trim());
+            setCommentsByRecipe((prev) => ({
+              ...prev,
+              [recipeId]: [{ ...created, isPublic: false }, ...(prev[recipeId] ?? [])],
+            }));
+          }
+        } catch (err) {
+          if (err instanceof CloudRecipeRequiredError) {
+            // Fallback: keep note safe privately in user's account
+            const created = await addUserNote(currentUser.id, recipeId, payload.note.trim()).catch(
+              () => null,
+            );
+            if (created) {
+              setCommentsByRecipe((prev) => ({
+                ...prev,
+                [recipeId]: [{ ...created, isPublic: false }, ...(prev[recipeId] ?? [])],
+              }));
+              showToast('Rezept noch nicht online – Notiz wurde privat in deinem Konto gespeichert.');
+            }
+          }
         }
       }
 
@@ -1099,48 +1198,225 @@ export default function App() {
     });
   };
 
-  // Account-bound Notes & Comments CRUD (stored exclusively in Firestore under the user account)
-  const handleAddComment = async (recipeId: string, text: string) => {
-    if (!requireVerifiedAccount('Notizen in deinem Konto zu speichern') || !currentUser?.id) return;
+  // Account-bound Private & Opt-in Public Notes CRUD
+  const handleAddComment = async (recipeId: string, text: string, isPublic: boolean) => {
+    if (!requireVerifiedAccount('Notizen zu speichern') || !currentUser?.id) return;
     try {
-      const created = await addUserNote(currentUser.id, recipeId, text);
-      setCommentsByRecipe((prev) => ({
-        ...prev,
-        [recipeId]: [created, ...(prev[recipeId] ?? [])],
-      }));
-      showToast('Notiz im Konto gespeichert');
-    } catch {
-      showToast('Notiz konnte nicht gespeichert werden.');
+      if (isPublic) {
+        const created = await addPublicNote(
+          recipeId,
+          currentUser.id,
+          currentUser.publicDisplayName || 'Anonym',
+          text,
+        );
+        setPublicNotesByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: [created, ...(prev[recipeId] ?? [])],
+        }));
+        showToast('Öffentliche Notiz geteilt');
+      } else {
+        const created = await addUserNote(currentUser.id, recipeId, text);
+        setCommentsByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: [{ ...created, isPublic: false }, ...(prev[recipeId] ?? [])],
+        }));
+        showToast('Private Notiz im Konto gespeichert');
+      }
+    } catch (error) {
+      if (error instanceof CloudRecipeRequiredError) {
+        showToast('Dieses Start-Rezept ist noch nicht online – speichere die Notiz bitte privat.');
+      } else {
+        showToast('Notiz konnte nicht gespeichert werden.');
+      }
     }
   };
 
-  const handleUpdateComment = async (recipeId: string, commentId: string, text: string) => {
+  const handleUpdateComment = async (recipeId: string, comment: RecipeComment, text: string) => {
     if (!requireVerifiedAccount('Notizen zu bearbeiten') || !currentUser?.id) return;
+    const updatedIso = new Date().toISOString();
     try {
-      await updateUserNote(currentUser.id, recipeId, commentId, text);
-      setCommentsByRecipe((prev) => ({
-        ...prev,
-        [recipeId]: (prev[recipeId] ?? []).map((c) =>
-          c.id === commentId ? { ...c, text, updatedAt: new Date().toISOString() } : c,
-        ),
-      }));
+      if (comment.isPublic) {
+        await updatePublicNote(
+          recipeId,
+          comment.id,
+          currentUser.publicDisplayName || 'Anonym',
+          text,
+        );
+        setPublicNotesByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: (prev[recipeId] ?? []).map((c) =>
+            c.id === comment.id
+              ? {
+                  ...c,
+                  text,
+                  authorDisplayName: currentUser.publicDisplayName || 'Anonym',
+                  updatedAt: updatedIso,
+                }
+              : c,
+          ),
+        }));
+      } else {
+        await updateUserNote(currentUser.id, recipeId, comment.id, text);
+        setCommentsByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: (prev[recipeId] ?? []).map((c) =>
+            c.id === comment.id ? { ...c, text, updatedAt: updatedIso } : c,
+          ),
+        }));
+      }
       showToast('Notiz aktualisiert');
     } catch {
       showToast('Notiz konnte nicht aktualisiert werden.');
     }
   };
 
-  const handleDeleteComment = async (recipeId: string, commentId: string) => {
+  const handleDeleteComment = async (recipeId: string, comment: RecipeComment) => {
     if (!requireVerifiedAccount('Notizen zu löschen') || !currentUser?.id) return;
     try {
-      await deleteUserNote(currentUser.id, recipeId, commentId);
-      setCommentsByRecipe((prev) => ({
-        ...prev,
-        [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== commentId),
-      }));
+      if (comment.isPublic) {
+        await deletePublicNote(recipeId, comment.id);
+        setPublicNotesByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== comment.id),
+        }));
+      } else {
+        await deleteUserNote(currentUser.id, recipeId, comment.id);
+        setCommentsByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== comment.id),
+        }));
+      }
       showToast('Notiz gelöscht');
     } catch {
       showToast('Notiz konnte nicht gelöscht werden.');
+    }
+  };
+
+  const handleToggleCommentVisibility = async (
+    recipeId: string,
+    comment: RecipeComment,
+    nextIsPublic: boolean,
+  ) => {
+    if (!requireVerifiedAccount('die Sichtbarkeit einer Notiz zu ändern') || !currentUser?.id) return;
+    try {
+      if (nextIsPublic && !comment.isPublic) {
+        // Private -> Public (create public first, then delete private so nothing is ever lost)
+        const created = await addPublicNote(
+          recipeId,
+          currentUser.id,
+          currentUser.publicDisplayName || 'Anonym',
+          comment.text,
+        );
+        await deleteUserNote(currentUser.id, recipeId, comment.id);
+        setCommentsByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== comment.id),
+        }));
+        setPublicNotesByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: [created, ...(prev[recipeId] ?? [])],
+        }));
+        showToast('Notiz ist jetzt öffentlich sichtbar');
+      } else if (!nextIsPublic && comment.isPublic) {
+        // Public -> Private
+        const created = await addUserNote(currentUser.id, recipeId, comment.text);
+        await deletePublicNote(recipeId, comment.id);
+        setPublicNotesByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== comment.id),
+        }));
+        setCommentsByRecipe((prev) => ({
+          ...prev,
+          [recipeId]: [{ ...created, isPublic: false }, ...(prev[recipeId] ?? [])],
+        }));
+        showToast('Notiz ist jetzt wieder privat');
+      }
+    } catch (error) {
+      if (error instanceof CloudRecipeRequiredError) {
+        showToast('Dieses Start-Rezept ist noch nicht online – Notiz bleibt privat.');
+      } else {
+        showToast('Sichtbarkeit konnte nicht geändert werden.');
+      }
+    }
+  };
+
+  const handleToggleHidePublicNote = async (
+    recipeId: string,
+    noteId: string,
+    nextStatus: 'active' | 'hidden',
+  ) => {
+    if (!canManageRecipes) return;
+    try {
+      await setPublicNoteStatus(recipeId, noteId, nextStatus);
+      setPublicNotesByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: (prev[recipeId] ?? []).map((n) =>
+          n.id === noteId ? { ...n, status: nextStatus } : n,
+        ),
+      }));
+      showToast(nextStatus === 'hidden' ? 'Notiz ausgeblendet' : 'Notiz wieder sichtbar');
+    } catch {
+      showToast('Status konnte nicht geändert werden.');
+    }
+  };
+
+  // Anonymized Community Recipe Changes CRUD
+  const handleAddCommunityChange = async (
+    recipeId: string,
+    draft: RecipeChangeDraft,
+  ): Promise<boolean> => {
+    if (!requireVerifiedAccount('Änderungen anonymisiert zu teilen') || !currentUser?.id) {
+      return false;
+    }
+    try {
+      const created = await addRecipeChange(recipeId, currentUser.id, draft);
+      setChangesByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: [created, ...(prev[recipeId] ?? [])],
+      }));
+      showToast('Änderung anonymisiert geteilt');
+      return true;
+    } catch (error) {
+      if (error instanceof CloudRecipeRequiredError) {
+        showToast('Dieses Start-Rezept ist noch nicht in der Datenbank gespeichert.');
+      } else {
+        showToast('Änderung konnte nicht geteilt werden.');
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteCommunityChange = async (recipeId: string, changeId: string) => {
+    if (!requireVerifiedAccount('Einträge zu entfernen') || !currentUser?.id) return;
+    try {
+      await deleteRecipeChange(recipeId, changeId);
+      setChangesByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: (prev[recipeId] ?? []).filter((c) => c.id !== changeId),
+      }));
+      showToast('Änderung entfernt');
+    } catch {
+      showToast('Eintrag konnte nicht entfernt werden.');
+    }
+  };
+
+  const handleToggleHideCommunityChange = async (
+    recipeId: string,
+    changeId: string,
+    nextStatus: 'active' | 'hidden',
+  ) => {
+    if (!canManageRecipes) return;
+    try {
+      await setRecipeChangeStatus(recipeId, changeId, nextStatus);
+      setChangesByRecipe((prev) => ({
+        ...prev,
+        [recipeId]: (prev[recipeId] ?? []).map((c) =>
+          c.id === changeId ? { ...c, status: nextStatus } : c,
+        ),
+      }));
+      showToast(nextStatus === 'hidden' ? 'Änderung ausgeblendet' : 'Änderung wieder sichtbar');
+    } catch {
+      showToast('Status konnte nicht geändert werden.');
     }
   };
 
@@ -1388,7 +1664,11 @@ export default function App() {
     }
   };
 
-  const handleSavePersonalEdit = (originalRecipe: Recipe, saved: Recipe) => {
+  const handleSavePersonalEdit = (
+    originalRecipe: Recipe,
+    saved: Recipe,
+    options?: { shareAnonymously?: boolean },
+  ) => {
     const prevEffective =
       effectiveRecipes.find((r) => r.id === originalRecipe.id) ?? originalRecipe;
     const nextById = new Map(saved.steps.map((s) => [s.id, s]));
@@ -1420,6 +1700,41 @@ export default function App() {
     }));
     setEditorOpen(false);
     setEditingRecipe(null);
+
+    // Optional anonymized community change publishing
+    const shouldShare =
+      Boolean(options?.shareAnonymously) &&
+      Boolean(currentUser?.id && currentUser.emailVerified);
+    const detectedDiffs = shouldShare
+      ? computeAnonymizedRecipeChanges(originalRecipe, override)
+      : [];
+
+    if (shouldShare && detectedDiffs.length > 0 && currentUser?.id) {
+      const uid = currentUser.id;
+      void (async () => {
+        const added: RecipeChangeItem[] = [];
+        for (const diff of detectedDiffs) {
+          try {
+            const item = await addRecipeChange(originalRecipe.id, uid, diff);
+            added.push(item);
+          } catch {
+            break;
+          }
+        }
+        if (added.length > 0) {
+          setChangesByRecipe((prev) => ({
+            ...prev,
+            [originalRecipe.id]: [...added, ...(prev[originalRecipe.id] ?? [])],
+          }));
+          showToast(
+            added.length === 1
+              ? 'Anpassung gespeichert · 1 Änderung anonymisiert geteilt'
+              : `Anpassung gespeichert · ${added.length} Änderungen anonymisiert geteilt`,
+          );
+        }
+      })();
+    }
+
     showToast(
       cleared > 0
         ? 'Eigene Anpassung gespeichert · alter Timer zurückgesetzt'
@@ -1993,14 +2308,14 @@ export default function App() {
             </div>
           )}
 
-          {/* Editorial Background Story (Start page only) */}
+          {/* Editorial Background Teaser (Start page only) */}
           {listScope === 'all' && (
             <section
               aria-labelledby="about-geschmackssache-title"
               className="mt-14 pt-12 border-t border-[#E2DDD3]"
             >
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-                <div className="lg:col-span-5">
+                <div className="lg:col-span-6">
                   <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.16em] text-[#2D5A3D] mb-2">
                     Die Idee dahinter
                   </p>
@@ -2008,55 +2323,38 @@ export default function App() {
                     id="about-geschmackssache-title"
                     className="font-display text-3xl sm:text-4xl font-semibold text-[#1F1B16] leading-tight"
                   >
-                    Warum Geschmackssache so ist, wie es ist.
+                    Was steckt hinter Geschmackssache?
                   </h2>
-                  <p className="text-base text-[#5C554C] leading-relaxed mt-4 max-w-[46ch]">
-                    Ich habe diese App entwickelt, weil kaum ein Rezept genau so in jede Küche
-                    passt. Geräte, Vorlieben und Zeit unterscheiden sich von Tag zu Tag – statt
-                    einer starren Sammlung wollte ich ein ruhiges Werkzeug, das sich dir anpasst.
+                  <p className="text-base text-[#5C554C] leading-relaxed mt-4 max-w-[50ch]">
+                    Jeder Mensch hat seine eigenen Vorlieben, wenn es ums Kochen und Essen geht.
+                    Daher haben wir die App so konzipiert, dass sie möglichst individuell anpassbar
+                    ist.
                   </p>
                 </div>
 
-                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6">
-                  <div className="pt-4 border-t border-[#E2DDD3]">
-                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
-                      Rezepte als Ausgangspunkt
+                <div className="lg:col-span-6 pt-4 border-t border-[#E2DDD3] lg:border-t-0 lg:pt-2 space-y-5">
+                  <div>
+                    <h3 className="font-display text-xl sm:text-2xl font-semibold text-[#1F1B16]">
+                      Die Rezepte sind nur der Anfang
                     </h3>
-                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
-                      Portionen skalieren automatisch, und eigene Anpassungen lassen sich speichern,
-                      ohne dass das Original verloren geht.
+                    <p className="text-sm sm:text-base text-[#5C554C] leading-relaxed mt-2">
+                      Dir gefällt ein Rezept? Super. Aber was ist, wenn du etwas ändern möchtest?
+                      Kein Problem. Jedes Rezept kannst du nach deinen Vorlieben anpassen: Zutaten,
+                      Mengen, Zeiten, Arbeitsschritte – du hast die volle Kontrolle. Und wenn gar
+                      nichts mehr geht, kannst du immer zum Original-Rezept wechseln.
                     </p>
                   </div>
 
-                  <div className="pt-4 border-t border-[#E2DDD3]">
-                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
-                      Passend zu deiner Küche
-                    </h3>
-                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
-                      Ob mit oder ohne Küchenmaschine, Backstahl oder Dampffunktion: Schritte und
-                      Hilfsmittel richten sich nach deiner Ausstattung.
-                    </p>
-                  </div>
-
-                  <div className="pt-4 border-t border-[#E2DDD3]">
-                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
-                      Ruhig beim Kochen
-                    </h3>
-                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
-                      Der Kochmodus führt Schritt für Schritt durchs Rezept, hält laufende Timer
-                      griffbereit und sorgt dafür, dass der Bildschirm nicht ausgeht.
-                    </p>
-                  </div>
-
-                  <div className="pt-4 border-t border-[#E2DDD3]">
-                    <h3 className="font-display text-lg font-semibold text-[#1F1B16]">
-                      Privat &amp; transparent
-                    </h3>
-                    <p className="text-sm text-[#5C554C] leading-relaxed mt-1.5">
-                      Du wählst selbst zwischen Alias, Klarnamen oder anonym. Persönliche Notizen
-                      und Einstellungen bleiben geschützt, und KI-Einsatz wird offen benannt.
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView({ name: 'about' });
+                      window.scrollTo({ top: 0 });
+                    }}
+                    className="min-h-[44px] px-5 rounded-xl bg-white border border-[#D4CEC3] hover:bg-[#F1EDE6] text-sm font-semibold text-[#1F1B16] inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    Mehr Informationen
+                  </button>
                 </div>
               </div>
             </section>
@@ -2128,19 +2426,39 @@ export default function App() {
               }}
               onDelete={() => handleDeleteRecipe(activeRecipe)}
               comments={commentsByRecipe[activeRecipe.id] ?? []}
+              publicNotes={publicNotesByRecipe[activeRecipe.id] ?? []}
+              publicNotesLoading={publicNotesLoading}
+              publicDisplayName={currentUser?.publicDisplayName || 'Anonym'}
+              currentUserId={currentUser?.id ?? null}
+              isAdmin={canManageRecipes}
               notesSignedIn={Boolean(currentUser?.id)}
               notesEmailVerified={Boolean(currentUser?.emailVerified)}
               notesLoading={notesLoading}
               onOpenAccount={() => setAccountModalOpen(true)}
-              onAddComment={(text) => {
-                void handleAddComment(activeRecipe.id, text);
+              onAddComment={(text, isPublic) => {
+                void handleAddComment(activeRecipe.id, text, isPublic);
               }}
-              onUpdateComment={(commentId, text) => {
-                void handleUpdateComment(activeRecipe.id, commentId, text);
+              onUpdateComment={(comment, text) => {
+                void handleUpdateComment(activeRecipe.id, comment, text);
               }}
-              onDeleteComment={(commentId) => {
-                void handleDeleteComment(activeRecipe.id, commentId);
+              onDeleteComment={(comment) => {
+                void handleDeleteComment(activeRecipe.id, comment);
               }}
+              onToggleCommentVisibility={(comment, nextIsPublic) => {
+                void handleToggleCommentVisibility(activeRecipe.id, comment, nextIsPublic);
+              }}
+              onToggleHidePublicNote={(noteId, nextStatus) => {
+                void handleToggleHidePublicNote(activeRecipe.id, noteId, nextStatus);
+              }}
+              communityChanges={changesByRecipe[activeRecipe.id] ?? []}
+              changesLoading={changesLoading}
+              onAddCommunityChange={(draft) => handleAddCommunityChange(activeRecipe.id, draft)}
+              onDeleteCommunityChange={(changeId) =>
+                handleDeleteCommunityChange(activeRecipe.id, changeId)
+              }
+              onToggleHideCommunityChange={(changeId, nextStatus) =>
+                handleToggleHideCommunityChange(activeRecipe.id, changeId, nextStatus)
+              }
               stats={getStats(activeRecipe.id)}
               onToggleLike={() => handleToggleLike(activeRecipe.id)}
               ratingSummary={ratingSummaryByRecipe[activeRecipe.id] ?? EMPTY_RATING_SUMMARY}
@@ -2308,10 +2626,23 @@ export default function App() {
         />
       )}
 
+      {view.name === 'about' && (
+        <AboutView
+          onBack={() => {
+            setView({ name: 'list' });
+            window.scrollTo({ top: 0 });
+          }}
+          onOpenFinder={() => {
+            setView({ name: 'finder' });
+            window.scrollTo({ top: 0 });
+          }}
+        />
+      )}
+
       {/* Quiet Footer */}
       {view.name !== 'cook' && (
-        <footer className="mt-auto border-t border-[#E2DDD3] bg-[#FAF8F5]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex items-center justify-between gap-4 text-xs text-[#6B6257]">
+        <footer className="mt-auto border-t border-[#E2DDD3] bg-[#FAF8F5] print:hidden">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col items-start sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 text-xs text-[#6B6257]">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={geschmackssacheLogo}
@@ -2323,16 +2654,26 @@ export default function App() {
                 <span className="font-semibold text-[#1F1B16] block leading-tight">
                   Geschmackssache
                 </span>
-                <span className="hidden sm:block text-[10px] uppercase tracking-[0.12em] text-[#6B6257] mt-0.5 truncate">
+                <span className="block text-[10px] uppercase tracking-[0.12em] text-[#6B6257] mt-0.5 truncate">
                   Deine Küche · Deine Rezepte · Dein Geschmack
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 -ml-2.5 sm:ml-0 sm:gap-3 sm:shrink-0">
               {canManageRecipes && (
                 <span className="text-xs text-[#6B6257] hidden sm:inline">Admin-Konto aktiv</span>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setView({ name: 'about' });
+                  window.scrollTo({ top: 0 });
+                }}
+                className="min-h-[36px] px-2.5 rounded-lg text-xs text-[#6B6257] hover:text-[#1F1B16] hover:bg-[#F1EDE6] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Was ist Geschmackssache?
+              </button>
               <button
                 type="button"
                 onClick={() => setDisclaimerOpen(true)}
@@ -2395,6 +2736,10 @@ export default function App() {
         enabledEquipmentCount={countEnabledEquipment(preferences)}
         totalEquipmentCount={EQUIPMENT_OPTIONS.length}
         onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenAbout={() => {
+          setView({ name: 'about' });
+          window.scrollTo({ top: 0 });
+        }}
         onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
       />
 
@@ -2458,15 +2803,16 @@ export default function App() {
           open={editorOpen}
           mode={editorMode}
           canPublishPublic={canManageRecipes}
+          canShareAnonymously={Boolean(currentUser?.id && currentUser.emailVerified)}
           initialRecipe={editingRecipe}
           existingIds={recipes.map((r) => r.id)}
           onClose={() => {
             setEditorOpen(false);
             setEditingRecipe(null);
           }}
-          onSave={(saved) => {
+          onSave={(saved, options) => {
             if (editorMode === 'personal' && activeRecipe) {
-              handleSavePersonalEdit(activeRecipe, saved);
+              handleSavePersonalEdit(activeRecipe, saved, options);
             } else {
               void handleSaveRecipe(saved);
             }

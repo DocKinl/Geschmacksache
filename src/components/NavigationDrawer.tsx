@@ -12,6 +12,7 @@ import {
   Bookmark,
   BookMarked,
   Bell,
+  Info,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { CookingMethod, RecipeCourse, RecipeSourceType } from '../types/recipe';
@@ -31,7 +32,7 @@ export type ListScope = 'all' | 'favorites' | 'watchlist' | 'cookbook';
 interface NavigationDrawerProps {
   open: boolean;
   onClose: () => void;
-  activeView: 'list' | 'detail' | 'cook' | 'finder' | 'profile' | 'following';
+  activeView: 'list' | 'detail' | 'cook' | 'finder' | 'profile' | 'following' | 'about';
   scope: ListScope;
   onSelectScope: (scope: ListScope) => void;
   onOpenFinder: () => void;
@@ -56,6 +57,7 @@ interface NavigationDrawerProps {
   enabledEquipmentCount: number;
   totalEquipmentCount: number;
   onOpenAccount: () => void;
+  onOpenAbout: () => void;
   onOpenLegal: (tab: LegalTab) => void;
 }
 
@@ -87,6 +89,7 @@ export function NavigationDrawer({
   enabledEquipmentCount,
   totalEquipmentCount,
   onOpenAccount,
+  onOpenAbout,
   onOpenLegal,
 }: NavigationDrawerProps) {
   const { currentUser } = useAuth();
@@ -477,9 +480,24 @@ export function NavigationDrawer({
             </button>
           </section>
 
-          {/* Legal links (Impressum & Datenschutzerklärung) */}
+          {/* About & Legal links */}
           <section className="pt-5 border-t border-[#E2DDD3] space-y-1">
-            <p className="px-2 mb-2 text-xs font-semibold text-[#6B6257]">Rechtliches</p>
+            <p className="px-2 mb-2 text-xs font-semibold text-[#6B6257]">Über &amp; Rechtliches</p>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenAbout();
+              }}
+              className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-left text-sm font-medium transition-colors cursor-pointer ${
+                activeView === 'about'
+                  ? 'bg-[#EBF2ED] text-[#21442D] font-semibold'
+                  : 'text-[#4A433B] hover:bg-[#F1EDE6] hover:text-[#1F1B16]'
+              }`}
+            >
+              <Info className="w-4 h-4 text-[#5C554C] shrink-0" />
+              Was ist Geschmackssache?
+            </button>
             <button
               type="button"
               onClick={() => {

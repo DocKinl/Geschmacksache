@@ -8,6 +8,7 @@ import {
   getEffectiveSourceType,
   getRecipeTimeBreakdown,
 } from './recipeHelpers';
+import { calculateRecipeNutrition, formatKcal, formatMacroGrams } from './nutrition';
 
 function safePdfText(input: string): string {
   return input
@@ -253,6 +254,47 @@ export async function downloadRecipePdf(
     doc.text(bodyLines, margin + 4, y);
     y += bodyLines.length * 4.6 + 4.5;
   });
+
+  // Nutrition summary box (per serving)
+  const nut = calculateRecipeNutrition(
+    recipe.ingredients,
+    recipe.baseServings,
+    servings,
+    recipe.nutrition,
+  );
+  if (nut.hasData) {
+    ensureSpace(26);
+    y += 2;
+    const isApprox = nut.source === 'estimated';
+    const prefix = isApprox ? 'ca. ' : '';
+    const v = nut.perServing;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(31, 27, 22);
+    doc.text(
+      safePdfText(
+        `Nährwerte pro Portion (${isApprox ? 'automatische Schätzung' : 'manuelle Angabe'})`,
+      ),
+      margin,
+      y,
+    );
+    y += 3.5;
+
+    doc.setFillColor(250, 248, 245);
+    doc.setDrawColor(226, 221, 211);
+    doc.roundedRect(margin, y, contentWidth, 16, 2, 2, 'FD');
+
+    const line1 = `Energie: ${prefix}${formatKcal(v.kcal)} kcal  |  Eiweiß: ${prefix}${formatMacroGrams(v.protein)}  |  Kohlenhydrate: ${prefix}${formatMacroGrams(v.carbs)} (Zucker: ${prefix}${formatMacroGrams(v.sugar)})`;
+    const line2 = `Fett: ${prefix}${formatMacroGrams(v.fat)} (ges. Fettsäuren: ${prefix}${formatMacroGrams(v.saturatedFat)})  |  Ballaststoffe: ${prefix}${formatMacroGrams(v.fiber)}  |  Salz: ${prefix}${formatMacroGrams(v.salt)}`;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(45, 39, 32);
+    doc.text(safePdfText(line1), margin + 4, y + 6.5);
+    doc.text(safePdfText(line2), margin + 4, y + 12);
+    y += 20;
+  }
 
   // Footer on every page
   const pageCount = doc.getNumberOfPages();
